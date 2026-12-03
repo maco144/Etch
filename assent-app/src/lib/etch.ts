@@ -4,6 +4,7 @@
 export type AssentEventType =
   | "uploaded"
   | "created"
+  | "scanned"
   | "field_added"
   | "signed"
   | "countersigned"
@@ -37,6 +38,8 @@ export interface AssentEventPayload {
   location?: FieldLocation;
   timestamp?: string;
   client_metadata?: Record<string, unknown>;
+  /** SHA-256 hex of the scan manifest embedded in the PDF (scanned events only). */
+  scan_commitment?: string;
 }
 
 export interface AssentReceipt {
@@ -56,6 +59,7 @@ export interface AssentReceipt {
   verification_url: string;
   signer?: SignerInfo | null;
   location?: FieldLocation | null;
+  scan_commitment?: string | null;
 }
 
 export interface AssentChainResponse {

@@ -72,8 +72,12 @@ export function cleanTone(page: Rgba): { image: Rgba; highlight: Uint8Array } {
     const b = Math.min(255, (src[j + 2] / (bg[2][i] + 1)) * 255);
     out[j + 3] = 255;
     if (isHighlighter(r, g, b)) {
+      // Yellow highlighter is bright in red and green; pen crossing it pulls
+      // those down while staying "yellow-ish" in hue. Measure darkness from
+      // min(R, G) so pure highlighter goes white and the pen survives as grey.
       highlight[i] = 1;
-      out[j] = out[j + 1] = out[j + 2] = 255;
+      const v = 255 * Math.min(1, Math.max(0, (Math.min(r, g) - CURVE_LO) / CURVE_SPAN)) ** CURVE_GAMMA;
+      out[j] = out[j + 1] = out[j + 2] = v;
       continue;
     }
     const L = 0.299 * r + 0.587 * g + 0.114 * b;

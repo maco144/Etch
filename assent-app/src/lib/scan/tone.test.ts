@@ -13,6 +13,9 @@ const RED = [40, 180, 360, 186] as const;
 const PENCIL = [40, 210, 360, 213] as const;
 const HIGHLIGHT = [40, 250, 360, 280] as const;
 const BLUE_ON_HL = [100, 262, 300, 267] as const;
+// A light pen stroke blended into the highlighter (30% blue ink over yellow): the
+// real CY 925 photo has these, and they read as "yellow-green" in HSV.
+const FAINT_ON_HL = [100, 272, 300, 276] as const;
 
 function inRect(x: number, y: number, r: readonly number[]) {
   return x >= r[0] && x < r[2] && y >= r[1] && y < r[3];
@@ -32,6 +35,7 @@ function syntheticPage(): Rgba {
       if (inRect(x, y, RED)) c = [180, 30, 30];
       if (inRect(x, y, PENCIL)) c = [170, 170, 170];
       if (inRect(x, y, BLUE_ON_HL)) c = [35, 60, 110];
+      if (inRect(x, y, FAINT_ON_HL)) c = [180, 180, 111];
       const j = (y * W + x) * 4;
       data[j] = c[0] * light;
       data[j + 1] = c[1] * light;
@@ -96,5 +100,10 @@ describe("cleanTone", () => {
 
   it("keeps pen written over highlighter", () => {
     expect(lum(px(...mid(BLUE_ON_HL)))).toBeLessThan(150);
+  });
+
+  it("keeps a light pen stroke that blends into the highlighter", () => {
+    expect(lum(px(...mid(FAINT_ON_HL)))).toBeLessThan(200);
+    expect(mask[274 * W + 200]).toBe(1);
   });
 });
