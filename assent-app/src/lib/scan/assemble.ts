@@ -2,7 +2,7 @@
 // manifest inside it, and anchor it on the chain (scanned → finalized).
 
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream, PDFStream, decodePDFRawStream } from "pdf-lib";
-import { stampEvent, type AssentEventPayload, type AssentReceipt, type FieldLocation } from "../etch";
+import { EtchApiError, stampEvent, type AssentEventPayload, type AssentReceipt, type FieldLocation } from "../etch";
 import { newDocumentId, sha256 } from "../hash";
 import { flattenSignedPdf } from "../pdf";
 import { verifyPath } from "../routing";
@@ -72,6 +72,35 @@ export async function readScanManifest(
   return null;
 }
 
+/** What survives a failed finalize: once `scanned` is on the chain, a retry only sends `finalized`. */
+export interface FinalizeProgress {
+  documentId: string;
+  bytes: Uint8Array;
+  scannedHash: string;
+}
+
+export class FinalizeError extends Error {
+  cause: unknown;
+  progress?: FinalizeProgress;
+  constructor(cause: unknown, progress?: FinalizeProgress) {
+    super(cause instanceof Error ? cause.message : String(cause));
+    this.name = "FinalizeError";
+    this.cause = cause;
+    this.progress = progress;
+  }
+}
+
+export function finalizeErrorMessage(err: unknown): string {
+  const cause = err instanceof FinalizeError ? err.cause : err;
+  if (cause instanceof EtchApiError && cause.status === 429) {
+    return "Too many forms have been sent from this network in the last hour. Your pages are still here; try again in an hour.";
+  }
+  if (cause instanceof TypeError) {
+    return "No connection to the server right now. Your pages are still here; try again once you're back online.";
+  }
+  return "Couldn't record the fingerprint. Your pages are still here; try again in a moment.";
+}
+
 export interface FinalizeArgs {
   pages: ScanPage[];
   manifest: ScanManifest;
@@ -79,44 +108,66 @@ export interface FinalizeArgs {
   /** window.location.origin in the browser; passed in so this runs in tests too. */
   origin: string;
   stampFn?: (p: AssentEventPayload) => Promise<AssentReceipt>;
+  /** From a FinalizeError of an earlier attempt: resume instead of opening a new document. */
+  progress?: FinalizeProgress;
 }
 
 export async function finalizeScan(
   args: FinalizeArgs,
 ): Promise<{ documentId: string; finalBytes: Uint8Array; finalReceiptId: string }> {
   const stampFn = args.stampFn ?? stampEvent;
-  const { bytes, manifestBytes } = await buildScanPdf(args.pages, args.manifest);
-  const scannedHash = await sha256(bytes);
-  const documentId = newDocumentId();
+  let progress = args.progress;
+  if (!progress) {
+    const { bytes, manifestBytes } = await buildScanPdf(args.pages, args.manifest);
+    const scannedHash = await sha256(bytes);
+    const documentId = newDocumentId();
+    try {
+      await stampFn({
+        kind: "assent.event",
+        schema_version: 1,
+        document_id: documentId,
+        event_type: "scanned",
+        event_index: 0,
+        document_hash: scannedHash,
+        parent_hash: null,
+        scan_commitment: await sha256(manifestBytes),
+        timestamp: new Date().toISOString(),
+      });
+    } catch (e) {
+      throw new FinalizeError(e);
+    }
+    progress = { documentId, bytes, scannedHash };
+  }
+  const { documentId, bytes, scannedHash } = progress;
   const base = { kind: "assent.event", schema_version: 1, document_id: documentId } as const;
 
-  await stampFn({
-    ...base,
-    event_type: "scanned",
-    event_index: 0,
-    document_hash: scannedHash,
-    parent_hash: null,
-    scan_commitment: await sha256(manifestBytes),
-    timestamp: new Date().toISOString(),
-  });
+  let finalBytes: Uint8Array;
+  try {
+    finalBytes = await flattenSignedPdf({
+      originalBytes: bytes,
+      signatures: [],
+      textFields: [],
+      documentId,
+      verifyUrl: `${args.origin}${verifyPath(documentId)}`,
+      signerLabel: "Scanned from paper",
+      stamp: args.stamp,
+    });
+  } catch (e) {
+    throw new FinalizeError(e, progress);
+  }
 
-  const finalBytes = await flattenSignedPdf({
-    originalBytes: bytes,
-    signatures: [],
-    textFields: [],
-    documentId,
-    verifyUrl: `${args.origin}${verifyPath(documentId)}`,
-    signerLabel: "Scanned from paper",
-    stamp: args.stamp,
-  });
-
-  const final = await stampFn({
-    ...base,
-    event_type: "finalized",
-    event_index: 1,
-    document_hash: await sha256(finalBytes),
-    parent_hash: scannedHash,
-    timestamp: new Date().toISOString(),
-  });
+  let final: AssentReceipt;
+  try {
+    final = await stampFn({
+      ...base,
+      event_type: "finalized",
+      event_index: 1,
+      document_hash: await sha256(finalBytes),
+      parent_hash: scannedHash,
+      timestamp: new Date().toISOString(),
+    });
+  } catch (e) {
+    throw new FinalizeError(e, progress);
+  }
   return { documentId, finalBytes, finalReceiptId: final.id };
 }

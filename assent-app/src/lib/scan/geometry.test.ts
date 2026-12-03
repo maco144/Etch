@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detectPageQuad, homography, pageSizeFor, rotateQuad, warp, type Pt, type Quad } from "./geometry";
+import { detectPageQuad, homography, orderQuad, pageSizeFor, rotateQuad, warp, type Pt, type Quad } from "./geometry";
 import type { Rgba } from "./raster";
 
 /** Dark background with a white convex quad (TL, TR, BR, BL) drawn on it. */
@@ -54,6 +54,13 @@ describe("detectPageQuad", () => {
       expect(p.y).toBeGreaterThanOrEqual(0);
       expect(p.y).toBeLessThanOrEqual(1600);
     }
+  });
+});
+
+describe("orderQuad", () => {
+  it("untangles handles dragged past each other", () => {
+    const crossed = [tilted[1], tilted[0], tilted[2], tilted[3]]; // TL and TR swapped
+    expect(orderQuad(crossed)).toEqual(tilted);
   });
 });
 

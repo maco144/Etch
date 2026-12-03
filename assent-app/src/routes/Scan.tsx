@@ -5,11 +5,18 @@ import type { FieldLocation } from "../lib/etch";
 import { sha256, toArrayBuffer } from "../lib/hash";
 import { downloadBytes } from "../lib/pdf";
 import { verifyPath } from "../lib/routing";
-import { ENGINE_VERSION, finalizeScan, type ScanManifest } from "../lib/scan/assemble";
+import {
+  ENGINE_VERSION,
+  FinalizeError,
+  finalizeErrorMessage,
+  finalizeScan,
+  type FinalizeProgress,
+  type ScanManifest,
+} from "../lib/scan/assemble";
 import type { Box } from "../lib/scan/checks";
-import { STAMP_H_PT, STAMP_W_PT } from "../lib/scan/checks";
+import { pagePt, resolveStamp, type ManualStamp } from "../lib/scan/stamp";
 import { decodePhoto, detect, encodeJpeg, previewUrl, process, ScanError } from "../lib/scan/client";
-import type { Quad } from "../lib/scan/geometry";
+import { orderQuad, type Quad } from "../lib/scan/geometry";
 import type { Rgba } from "../lib/scan/raster";
 import { chooseSendMethod, scanFilename, zipOriginals } from "../lib/scan/send";
 
@@ -28,6 +35,9 @@ interface ScanPageEntry {
   pageH: number;
   emptyHighlights: Box[];
   stampSpot: FieldLocation | null;
+  /** Kept so the page can be re-rotated after Confirm without a new photo. */
+  quad: Quad;
+  turns: Turns;
 }
 
 interface Current {
@@ -47,15 +57,16 @@ interface Done {
   file: File;
 }
 
-const pagePt = (o: "portrait" | "landscape") => (o === "portrait" ? { w: 612, h: 792 } : { w: 792, h: 612 });
-
 export default function Scan() {
   const [stage, setStage] = useState<Stage>("capture");
   const [pages, setPages] = useState<ScanPageEntry[]>([]);
   const [current, setCurrent] = useState<Current | null>(null);
   const [lastProcessed, setLastProcessed] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [manualStamp, setManualStamp] = useState<FieldLocation | null | undefined>(undefined);
+  const [manualStamp, setManualStamp] = useState<ManualStamp | undefined>(undefined);
+  // Set once `scanned` is on the chain but `finalized` failed; any page edit voids it.
+  const [progress, setProgress] = useState<FinalizeProgress | undefined>(undefined);
+  useEffect(() => setProgress(undefined), [pages]);
   const [done, setDone] = useState<Done | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const replacesRef = useRef<number | null>(null);
@@ -93,9 +104,12 @@ export default function Scan() {
     if (!current) return;
     setStage("processing");
     try {
-      const res = await process(current.photo, current.quad, current.turns);
+      const quad = orderQuad(current.quad);
+      const res = await process(current.photo, quad, current.turns);
       const photoBytes = new Uint8Array(await current.file.arrayBuffer());
       const entry: ScanPageEntry = {
+        quad,
+        turns: current.turns,
         key: `${Date.now()}-${Math.random()}`,
         photoName: current.file.name || "photo.jpg",
         photoBytes,
@@ -118,19 +132,53 @@ export default function Scan() {
       setCurrent(null);
       setStage("preview");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(
+        e instanceof Error && /degenerate/.test(e.message)
+          ? "Those corners don't make a page shape. Drag each corner to a corner of the page."
+          : e instanceof Error ? e.message : String(e),
+      );
       setStage("corners");
     }
   };
 
-  const lastPage = pages[pages.length - 1];
-  const autoStamp: FieldLocation | null = lastPage?.stampSpot ? { ...lastPage.stampSpot, page: pages.length } : null;
-  const defaultManual = (): FieldLocation | null => {
-    if (!lastPage) return null;
-    const pt = pagePt(lastPage.orientation);
-    return { page: pages.length, x: (pt.w - STAMP_W_PT) / 2, y: pt.h - STAMP_H_PT - 12, width: STAMP_W_PT, height: STAMP_H_PT };
+  /** Turn an already-confirmed page a quarter turn clockwise, from its kept photo. */
+  const rotatePage = async (index: number) => {
+    const p = pages[index];
+    if (!p) return;
+    const back = stage;
+    setStage("processing");
+    try {
+      const photo = await decodePhoto(new File([toArrayBuffer(p.photoBytes)], p.photoName));
+      const turns = ((p.turns + 1) % 4) as Turns;
+      const res = await process(photo, p.quad, turns);
+      const entry: ScanPageEntry = {
+        ...p,
+        key: `${Date.now()}-${Math.random()}`,
+        turns,
+        jpeg: await encodeJpeg(res.page),
+        orientation: res.orientation,
+        previewUrl: track(await previewUrl(res.page)),
+        pageW: res.page.w,
+        pageH: res.page.h,
+        emptyHighlights: res.emptyHighlights,
+        stampSpot: res.stampSpot,
+      };
+      URL.revokeObjectURL(p.previewUrl);
+      setPages((prev) => prev.map((q, i) => (i === index ? entry : q)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+    setStage(back);
   };
-  const stamp = autoStamp ?? (manualStamp === undefined ? defaultManual() : manualStamp);
+
+  const lastPage = pages[pages.length - 1];
+  const stamp = resolveStamp({
+    lastKey: lastPage?.key,
+    lastSpot: lastPage?.stampSpot ?? null,
+    orientation: lastPage?.orientation ?? "portrait",
+    pageCount: pages.length,
+    manual: manualStamp,
+  });
 
   const finalize = async () => {
     setStage("finalizing");
@@ -148,15 +196,14 @@ export default function Scan() {
         manifest,
         stamp,
         origin: window.location.origin,
+        progress,
       });
       const file = new File([toArrayBuffer(res.finalBytes)], scanFilename(new Date()), { type: "application/pdf" });
       setDone({ documentId: res.documentId, bytes: res.finalBytes, file });
       setStage("done");
     } catch (e) {
-      setError(
-        `Couldn't record the fingerprint (${e instanceof Error ? e.message : String(e)}). ` +
-          "Your pages are still here. Try again in a moment.",
-      );
+      if (e instanceof FinalizeError && e.progress) setProgress(e.progress);
+      setError(finalizeErrorMessage(e));
       setStage("review");
     }
   };
@@ -264,6 +311,9 @@ export default function Scan() {
             </div>
           )}
           <div className="flex flex-wrap gap-3 justify-center mt-5">
+            <button className="btn-secondary" onClick={() => void rotatePage(lastProcessed!)}>
+              Rotate
+            </button>
             <button className="btn-secondary" onClick={() => pickPhoto(lastProcessed)}>
               Retake this page
             </button>
@@ -291,6 +341,7 @@ export default function Scan() {
                 <div className="flex gap-1 mt-2 text-xs">
                   <button className="btn-secondary px-2 py-1" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">↑</button>
                   <button className="btn-secondary px-2 py-1" disabled={i === pages.length - 1} onClick={() => move(i, 1)} aria-label="Move down">↓</button>
+                  <button className="btn-secondary px-2 py-1" onClick={() => void rotatePage(i)} aria-label="Rotate">⟳</button>
                   <button className="btn-secondary px-2 py-1" onClick={() => pickPhoto(i)}>Retake</button>
                   <button className="btn-secondary px-2 py-1" onClick={() => setPages(pages.filter((_, j) => j !== i))}>Delete</button>
                 </div>
@@ -298,7 +349,7 @@ export default function Scan() {
             ))}
           </ol>
 
-          {lastPage && !autoStamp && (
+          {lastPage && !lastPage.stampSpot && (
             <div className="mt-8">
               <h3 className="text-sm font-semibold mb-1">Verification stamp</h3>
               <p className="text-xs text-text-dim mb-3">
@@ -316,8 +367,8 @@ export default function Scan() {
                       pageHeightPt={pagePt(lastPage.orientation).h}
                       editable
                       verifyUrl={`${window.location.origin}/verify/…`}
-                      onChange={(r) => setManualStamp({ ...r, page: pages.length })}
-                      onRemove={() => setManualStamp(null)}
+                      onChange={(r) => setManualStamp({ key: lastPage.key, rect: r })}
+                      onRemove={() => setManualStamp({ key: lastPage.key, rect: null })}
                     />
                   )
                 }

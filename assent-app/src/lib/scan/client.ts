@@ -26,6 +26,7 @@ export async function decodePhoto(file: File): Promise<Rgba> {
     c.drawImage(bitmap, 0, 0, w, h);
     bitmap.close();
     const { data } = c.getImageData(0, 0, w, h);
+    release(canvas);
     return { w, h, data };
   } catch {
     throw new ScanError("unreadable", "This photo couldn't be opened. Try taking it again, or pick a JPEG or PNG.");
@@ -74,22 +75,46 @@ export function process(photo: Rgba, quad: Quad, quarterTurns: 0 | 1 | 2 | 3): P
   return call({ type: "process", photo, quad, quarterTurns });
 }
 
+// iOS Safari caps total canvas memory; every canvas here is shrunk to 0×0 as soon
+// as it's done so a multi-page session doesn't hit the cap.
+function context(canvas: OffscreenCanvas): OffscreenCanvasRenderingContext2D {
+  const c = canvas.getContext("2d");
+  if (!c) throw new ScanError("too-large", "This device ran out of memory for images. Try fewer pages at a time.");
+  return c;
+}
+
+function release(canvas: OffscreenCanvas): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
+
 function toCanvas(page: Rgba): OffscreenCanvas {
   const canvas = new OffscreenCanvas(page.w, page.h);
-  canvas.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(page.data), page.w, page.h), 0, 0);
+  context(canvas).putImageData(new ImageData(new Uint8ClampedArray(page.data), page.w, page.h), 0, 0);
   return canvas;
 }
 
 export async function encodeJpeg(page: Rgba, quality = 0.8): Promise<Uint8Array> {
-  const blob = await toCanvas(page).convertToBlob({ type: "image/jpeg", quality });
-  return new Uint8Array(await blob.arrayBuffer());
+  const canvas = toCanvas(page);
+  try {
+    const blob = await canvas.convertToBlob({ type: "image/jpeg", quality });
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    release(canvas);
+  }
 }
 
 /** Small JPEG for on-screen preview (long edge `edge` px). Returns an object URL. */
 export async function previewUrl(page: Rgba, edge = 900): Promise<string> {
   const scale = edge / Math.max(page.w, page.h);
+  const big = toCanvas(page);
   const small = new OffscreenCanvas(Math.round(page.w * scale), Math.round(page.h * scale));
-  small.getContext("2d")!.drawImage(toCanvas(page), 0, 0, small.width, small.height);
-  const blob = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
-  return URL.createObjectURL(blob);
+  try {
+    context(small).drawImage(big, 0, 0, small.width, small.height);
+    const blob = await small.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+    return URL.createObjectURL(blob);
+  } finally {
+    release(big);
+    release(small);
+  }
 }

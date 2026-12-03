@@ -3,8 +3,8 @@ import jpeg from "jpeg-js";
 import { PDFDocument } from "pdf-lib";
 import { flattenSignedPdf } from "../pdf";
 import { sha256 } from "../hash";
-import type { AssentEventPayload, AssentReceipt } from "../etch";
-import { buildScanPdf, finalizeScan, readScanManifest, type ScanManifest } from "./assemble";
+import { EtchApiError, type AssentEventPayload, type AssentReceipt } from "../etch";
+import { buildScanPdf, FinalizeError, finalizeErrorMessage, finalizeScan, readScanManifest, type ScanManifest } from "./assemble";
 
 function tinyJpeg(w: number, h: number): Uint8Array {
   const data = Buffer.alloc(w * h * 4, 255);
@@ -88,6 +88,36 @@ describe("finalizeScan", () => {
     expect(log[0].scan_commitment).toBe(await sha256(read!.manifestBytes));
     expect(res.finalReceiptId).toBe("rec_2");
     expect(log.every((e) => e.document_id === res.documentId)).toBe(true);
+  });
+
+  it("resumes after the finalized write fails, without opening a second document", async () => {
+    const log: AssentEventPayload[] = [];
+    let calls = 0;
+    const flaky = async (p: AssentEventPayload): Promise<AssentReceipt> => {
+      calls++;
+      if (calls === 2) throw new TypeError("Failed to fetch");
+      log.push(p);
+      return { id: `rec_${calls}`, ...p } as unknown as AssentReceipt;
+    };
+    const err = await finalizeScan({ pages, manifest, stamp: null, origin: "https://assent.to", stampFn: flaky }).catch(
+      (e) => e,
+    );
+    expect(err).toBeInstanceOf(FinalizeError);
+    expect(err.progress).toBeDefined();
+    const res = await finalizeScan({
+      pages, manifest, stamp: null, origin: "https://assent.to", stampFn: flaky, progress: err.progress,
+    });
+    expect(log.map((e) => e.event_type)).toEqual(["scanned", "finalized"]);
+    expect(new Set(log.map((e) => e.document_id)).size).toBe(1);
+    expect(res.documentId).toBe(log[0].document_id);
+  });
+
+  it("explains a rate limit and being offline in plain words", () => {
+    expect(finalizeErrorMessage(new EtchApiError("Rate limit: max 30 new documents per IP per hour", 429))).toMatch(
+      /an hour/,
+    );
+    expect(finalizeErrorMessage(new TypeError("Failed to fetch"))).toMatch(/connection/);
+    expect(finalizeErrorMessage(new Error("boom"))).toMatch(/pages are still here/);
   });
 
   it("rejects without going further when the chain write fails", async () => {

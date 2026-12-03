@@ -31,9 +31,9 @@ function lumAt(d: Uint8ClampedArray, i: number): number {
   return 0.299 * d[j] + 0.587 * d[j + 1] + 0.114 * d[j + 2];
 }
 
-/** Summed-area table over a 0/1 mask, (w+1)×(h+1). */
-function integral(mask: Uint8Array, w: number, h: number): Float64Array {
-  const S = new Float64Array((w + 1) * (h + 1));
+/** Summed-area table over a 0/1 mask, (w+1)×(h+1). Counts ≤ w·h fit in 32 bits. */
+function integral(mask: Uint8Array, w: number, h: number): Uint32Array {
+  const S = new Uint32Array((w + 1) * (h + 1));
   for (let y = 0; y < h; y++) {
     let row = 0;
     for (let x = 0; x < w; x++) {
@@ -45,7 +45,7 @@ function integral(mask: Uint8Array, w: number, h: number): Float64Array {
 }
 
 /** Sum over [x0,x1) × [y0,y1), clamped to the image. */
-function boxSum(S: Float64Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number): number {
+function boxSum(S: Uint32Array, w: number, h: number, x0: number, y0: number, x1: number, y1: number): number {
   x0 = Math.max(0, x0); y0 = Math.max(0, y0);
   x1 = Math.min(w, x1); y1 = Math.min(h, y1);
   if (x1 <= x0 || y1 <= y0) return 0;

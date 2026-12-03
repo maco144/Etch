@@ -61,15 +61,21 @@ function isHighlighter(r: number, g: number, b: number): boolean {
 
 export function cleanTone(page: Rgba): { image: Rgba; highlight: Uint8Array } {
   const n = page.w * page.h;
-  const bg = [0, 1, 2].map((c) => background(channel(page, c)));
+  // Flatten one channel at a time into 8-bit planes: one full-size float plane
+  // alive at a time instead of three (≈ 34 MB vs 100 MB at 300 dpi Letter).
+  const flat = [0, 1, 2].map((c) => {
+    const bg = background(channel(page, c));
+    const plane = new Uint8ClampedArray(n);
+    for (let i = 0; i < n; i++) plane[i] = (page.data[i * 4 + c] / (bg[i] + 1)) * 255;
+    return plane;
+  });
   const out = new Uint8ClampedArray(n * 4);
   const highlight = new Uint8Array(n);
-  const src = page.data;
 
   for (let i = 0, j = 0; i < n; i++, j += 4) {
-    const r = Math.min(255, (src[j] / (bg[0][i] + 1)) * 255);
-    const g = Math.min(255, (src[j + 1] / (bg[1][i] + 1)) * 255);
-    const b = Math.min(255, (src[j + 2] / (bg[2][i] + 1)) * 255);
+    const r = flat[0][i];
+    const g = flat[1][i];
+    const b = flat[2][i];
     out[j + 3] = 255;
     if (isHighlighter(r, g, b)) {
       // Yellow highlighter is bright in red and green; pen crossing it pulls
