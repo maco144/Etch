@@ -74,7 +74,11 @@ MAX_EVENTS_PER_DOCUMENT = 32
 # the sender saw locally, so the chain later binds the ciphertext-the-server-
 # held to the plaintext-the-recipient-signed. Without it, an adversarial sender
 # could claim after the fact that a different PDF was the one they sent.
-VALID_EVENT_TYPES = {"uploaded", "created", "field_added", "signed", "countersigned", "finalized"}
+# "scanned" opens a paper-intake document: the browser cleaned phone photos of a
+# pen-filled form into a PDF. It carries scan_commitment, the SHA-256 of the scan
+# manifest attached inside that PDF, so the chain binds the scan details without
+# revealing them. Like "uploaded", it is only valid as the first event.
+VALID_EVENT_TYPES = {"uploaded", "created", "scanned", "field_added", "signed", "countersigned", "finalized"}
 
 # Salt for the per-IP bookkeeping hash. Kept in an env var so it can be rotated
 # in prod without a code change (rotation invalidates old hashes, which is the
@@ -161,6 +165,9 @@ class AssentEvent(BaseModel):
     location: dict[str, Any] | None = None
     timestamp: str | None = Field(None, description="Client-provided ISO 8601 timestamp")
     client_metadata: dict[str, Any] | None = None
+    scan_commitment: str | None = Field(
+        None, description="SHA-256 hex of the scan manifest embedded in the PDF (scanned events only)"
+    )
 
 
 class AssentReceipt(BaseModel):
@@ -180,6 +187,7 @@ class AssentReceipt(BaseModel):
     verification_url: str
     signer: dict[str, Any] | None = None
     location: dict[str, Any] | None = None
+    scan_commitment: str | None = None
 
 
 class AssentChainResponse(BaseModel):
@@ -250,6 +258,7 @@ def _event_to_receipt(record: RecordEntry) -> AssentReceipt:
         verification_url=f"/verify/{record.record_id}",
         signer=event.get("signer"),
         location=event.get("location"),
+        scan_commitment=event.get("scan_commitment"),
     )
 
 
@@ -276,6 +285,10 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
     _validate_hex(event.document_hash, "document_hash")
     if event.parent_hash is not None:
         _validate_hex(event.parent_hash, "parent_hash")
+    if event.scan_commitment is not None:
+        _validate_hex(event.scan_commitment, "scan_commitment")
+    if event.event_type == "scanned" and event.event_index != 0:
+        raise HTTPException(status_code=422, detail="scanned must be the first event")
     if event.event_index == 0 and event.parent_hash is not None:
         raise HTTPException(status_code=422, detail="first event must not have a parent_hash")
     if event.event_index > 0 and event.parent_hash is None:
@@ -343,6 +356,8 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
         "namespace": ASSENT_NAMESPACE_ID,
         "registered_at": time.time(),
     }
+    if event.scan_commitment is not None:
+        payload["scan_commitment"] = event.scan_commitment
 
     manager = get_chain_manager()
     chain = await manager.get_chain(ASSENT_NAMESPACE_ID)
@@ -397,6 +412,7 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
         verification_url=f"/verify/{rec_id}",
         signer=event.signer,
         location=event.location,
+        scan_commitment=event.scan_commitment,
     )
 
 

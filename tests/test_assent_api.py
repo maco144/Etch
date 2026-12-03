@@ -163,6 +163,37 @@ class TestStamp:
         )
         assert res.status_code == 422
 
+    async def test_accepts_scanned_opener_with_commitment(self, http: httpx.AsyncClient):
+        c = _sha("manifest")
+        res = await http.post("/v1/assent/stamp", json=_event(event_type="scanned", scan_commitment=c))
+        assert res.status_code == 200
+        assert res.json()["scan_commitment"] == c
+        chain = (await http.get("/v1/assent/chain/doc_abc123")).json()
+        assert chain["events"][0]["scan_commitment"] == c
+
+    async def test_scanned_only_at_index_zero(self, http: httpx.AsyncClient):
+        await http.post("/v1/assent/stamp", json=_event())
+        res = await http.post(
+            "/v1/assent/stamp",
+            json=_event(event_type="scanned", event_index=1, parent_hash=_sha("pdf-v0"), document_hash=_sha("x")),
+        )
+        assert res.status_code == 422
+
+    async def test_rejects_bad_scan_commitment(self, http: httpx.AsyncClient):
+        res = await http.post("/v1/assent/stamp", json=_event(event_type="scanned", scan_commitment="nothex"))
+        assert res.status_code == 422
+
+    async def test_commitment_is_bound_into_chain_payload(self, http: httpx.AsyncClient):
+        c = _sha("manifest")
+        rec = (await http.post("/v1/assent/stamp", json=_event(event_type="scanned", scan_commitment=c))).json()
+        proof = (await http.get(f"/v1/assent/records/{rec['id']}/proof")).json()
+        assert json.loads(proof["payload_json"])["scan_commitment"] == c
+
+    async def test_payload_unchanged_without_commitment(self, http: httpx.AsyncClient):
+        rec = (await http.post("/v1/assent/stamp", json=_event())).json()
+        proof = (await http.get(f"/v1/assent/records/{rec['id']}/proof")).json()
+        assert "scan_commitment" not in json.loads(proof["payload_json"])
+
     async def test_signer_and_location_roundtrip(self, http: httpx.AsyncClient):
         # Bare-create first event (first event cannot carry a signer/location).
         h0 = _sha("pdfv0")
