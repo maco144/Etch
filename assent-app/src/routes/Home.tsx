@@ -99,6 +99,13 @@ export default function Home() {
         </Link>
       </div>
 
+      <div className="mt-2 text-center text-sm text-text-dim">
+        Filled in a paper form?{" "}
+        <Link to={pathFor("scan")} className="text-accent hover:underline">
+          Scan it into a clean PDF →
+        </Link>
+      </div>
+
       <section className="mt-20 grid sm:grid-cols-3 gap-6">
         <Feature
           title="Never uploaded"

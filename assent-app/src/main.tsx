@@ -12,6 +12,15 @@ import "./styles/index.css";
 // the user actually navigates into the signing flow.
 const Sign = lazy(() => import("./routes/Sign"));
 
+// Scan pulls in the image engine and pdf-lib; same lazy treatment as Sign.
+const Scan = lazy(() => import("./routes/Scan"));
+
+const ScanRoute = () => (
+  <Suspense fallback={<RouteFallback label="Loading scanner…" />}>
+    <Scan />
+  </Suspense>
+);
+
 const SignRoute = () => (
   <Suspense fallback={<RouteFallback label="Loading signer…" />}>
     <Sign />
@@ -38,11 +47,13 @@ createRoot(root).render(
           <Route path="/assent/send" element={<Send />} />
           <Route path="/assent/sign" element={<SignRoute />} />
           <Route path="/assent/sign/:documentId" element={<SignRoute />} />
+          <Route path="/assent/scan" element={<ScanRoute />} />
           {/* assent.to paths */}
           <Route path="/" element={<Home />} />
           <Route path="/send" element={<Send />} />
           <Route path="/sign" element={<SignRoute />} />
           <Route path="/sign/:documentId" element={<SignRoute />} />
+          <Route path="/scan" element={<ScanRoute />} />
           {/* Shared */}
           <Route path="/verify" element={<Verify />} />
           <Route path="/verify/:recordOrDocId" element={<Verify />} />
