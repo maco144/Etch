@@ -13,6 +13,8 @@ Builds to `../site/assent/`, served by Caddy at `/assent/*`.
 npm install
 npm run dev        # Vite dev server on :5173, proxies /v1 → localhost:8100
 npm run lint       # tsc --noEmit
+npm test           # vitest: the scan engine and PDF assembly
+npm run scan:fixtures -- photo.jpg --out /tmp/out   # run real photos through the scanner
 npm run build      # tsc --noEmit && vite build → ../site/assent/
 ```
 
@@ -42,6 +44,7 @@ hardcode a path.
 | `/assent/sign`, `/sign` | `Sign` | Place fields, sign, review, finalize |
 | `/assent/sign/:documentId`, `/sign/:documentId` | `Sign` | Recipient side of send-to-sign |
 | `/assent/send`, `/send` | `Send` | Encrypt, upload, build the share link |
+| `/assent/scan`, `/scan` | `Scan` | Photograph a pen-filled paper form → clean anchored PDF |
 | `/verify`, `/verify/:recordOrDocId` | `Verify` | Public verification page |
 
 `Sign` is lazy-loaded: it pulls in PDF.js and pdf-lib (~800 KB minified), and
@@ -74,7 +77,8 @@ src/
     ├── crypto.ts      AES-256-GCM, [IV(12) || ciphertext], base64url
     ├── hash.ts        SHA-256 via WebCrypto
     ├── routing.ts     dual-prefix path resolution + fragment parsing
-    └── handoff.ts     staging for the dropped PDF, Home → Sign
+    ├── handoff.ts     staging for the dropped PDF, Home → Sign
+    └── scan/          paper intake engine (Web Worker), PDF assembly, send helpers
 ```
 
 ### Things that are the way they are on purpose

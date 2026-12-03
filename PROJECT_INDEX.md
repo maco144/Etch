@@ -250,7 +250,7 @@ read-only and registers nothing.
 
 - **Stack**: React 18 + Vite 5 + TypeScript + Tailwind + react-router-dom 6
 - **Deps of note**: `pdf-lib` (write), `pdfjs-dist` (render), `qrcode` (send-link QR)
-- **Routes**: `/` (Home), `/sign` (place → review → finalize), `/send` (send-to-sign, V2), `/verify`
+- **Routes**: `/` (Home), `/sign` (place → review → finalize), `/send` (send-to-sign, V2), `/scan` (paper intake), `/verify`
 - **hooks/useDraggableResizable.ts** — shared drag + resize for signature, text, and stamp overlays
 - **components/StampFieldOverlay.tsx** — the QR verification stamp: movable, resizable, removable
 - **lib/crypto.ts** — WebCrypto AES-256-GCM: `generateKey`, encrypt/decrypt, `[IV (12) || CT]` layout, base64url export for URL fragment
@@ -261,6 +261,11 @@ read-only and registers nothing.
 - **lib/routing.ts** — URL fragment parsing (`#key=<b64>&t=<write_token>`)
 - **lib/handoff.ts** — module-scoped `Map` staging Home → Sign; avoids the ~60 MB cost of
   round-tripping a 10 MB `Uint8Array` through `sessionStorage`
+- **lib/scan/** — paper intake engine, pure TS on typed arrays, run in a Web Worker:
+  `raster` (primitives), `geometry` (page detect + warp), `tone` (lighting, highlighter, ink
+  colour), `checks` (specks, empty highlights, stamp spot), `pipeline`, `worker`/`client`,
+  `assemble` (PDF + manifest + scanned/finalized), `send` (share/download/zip), `verifyScan`.
+  Unit tests: `npm test` (vitest). Tune on real photos with `npm run scan:fixtures`
 - Build output: `site/assent/` (deployed behind `deploy/Caddyfile.assent`)
 
 ## Configuration

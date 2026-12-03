@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Assent paper intake** (`/scan`). Photograph the pages of a pen-filled paper form and get one
+  clean PDF to email back. The browser finds and straightens each page, flattens the lighting,
+  removes yellow highlighter while keeping every ink colour, and flags highlighted spots that
+  look empty. The PDF goes out through the phone's share sheet or a download; photos and PDF
+  never leave the device. The PDF is anchored with a new `scanned` opener event and the existing
+  verify stamp. Design: `docs/superpowers/specs/2026-12-03-assent-paper-intake-design.md`.
+- **`scan_commitment`** on Assent events: the SHA-256 of the scan manifest attached inside the PDF.
+  It is bound into the chain payload, so the scan details are verifiable by whoever holds the PDF
+  and invisible to everyone else. The Verify page checks it when a scanned PDF is dropped in.
+
 ### Fixed
 
 - **The legacy chain survives a restart.** The global chain behind `/v1/proof` and `/v1/c2pa` lived

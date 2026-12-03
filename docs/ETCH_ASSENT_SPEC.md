@@ -33,6 +33,7 @@ It is a **feature of Etch**, not a standalone product, but it is also served at 
 | Agent sender: MCP server `etch-assent-mcp` (agent asks a human to sign) | **Shipped** v0.3.0 | `etch/assent_agent.py`, `etch/assent_mcp.py` |
 | Capability token gating document replacement | **Shipped** | `assent_docs_api.py` `_check_token` |
 | Multiple signature fields + review/finalize gate | **Shipped** | `routes/Sign.tsx` |
+| Paper intake: phone photos of a pen-filled form → clean anchored PDF | **Shipped** (unreleased) | `routes/Scan.tsx`, `lib/scan/` |
 | Resizable, draggable signature and text fields | **Shipped** | `hooks/useDraggableResizable.ts` |
 | Customizable / removable verification stamp | **Shipped** | `components/StampFieldOverlay.tsx` |
 | Email notification to counterparty | **Not shipped** — sender copies the link by hand | Resend integration deferred |
@@ -93,6 +94,25 @@ Same static bundle served from both. Marketing copy differs per entry point; cor
 A document finalizes on text fields alone — a signature field is not required.
 Blank text fields do not count toward that gate, so a document of empty boxes
 cannot finalize as an unchanged copy of itself.
+
+### V1b — Paper intake — *as built*
+
+Design: `docs/superpowers/specs/2026-12-03-assent-paper-intake-design.md`.
+
+1. Person opens `assent.to/scan` and photographs a page (`<input capture="environment">`)
+2. A Web Worker finds the page (largest bright region, extreme-point corners); the person
+   confirms or drags the four corners, and can rotate
+3. The page is warped to Letter at 300 dpi; lighting is flattened per channel; yellow
+   highlighter is removed by hue (pen crossing it survives); every other mark keeps its colour
+4. Highlighted spots with no writing on or above them are flagged "looks empty" (warning only)
+5. Repeat per page; review, reorder, retake, delete
+6. The browser builds the PDF, attaches `scan-manifest.json` (photo hashes, page count, check
+   results), stamps `scanned` at index 0 with `scan_commitment`, draws the verify stamp in the
+   largest blank area of the last page (or where the person places it), and stamps `finalized`
+7. Send via the share sheet, or download; original photos can be saved as a zip
+
+Pure TypeScript image engine (no OpenCV), so nothing heavy loads outside `/scan`.
+No recipient addresses are shown anywhere in the flow.
 
 ### V2 — Send-to-sign (E2EE multi-party) — *as built*
 
@@ -190,10 +210,15 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
 ### Field notes
 
 - `document_id` — stable across all events on this document; client-generated UUID
-- `event_type` ∈ {`uploaded`, `created`, `field_added`, `signed`, `countersigned`, `finalized`}
+- `event_type` ∈ {`uploaded`, `created`, `scanned`, `field_added`, `signed`, `countersigned`, `finalized`}
   - `uploaded` is the send-to-sign opener: the sender stamps it at `event_index` 0
     so the chain records who put the document into circulation, not merely who
     signed it
+  - `scanned` is the paper-intake opener, valid only at `event_index` 0. Its
+    `document_hash` is the PDF before the verify stamp
+- `scan_commitment` — `scanned` events only: SHA-256 of the exact `scan-manifest.json` bytes
+  attached inside the PDF. Bound into the chain payload. The manifest itself never goes on the
+  chain, so the chain doesn't reveal what kind of form it was or how the checks went
 - `document_hash` — SHA-256 of the PDF bytes *after* this event; for `created`, this is the original upload hash
 - `parent_hash` — `document_hash` of the previous event; `null` only for `created`
 - `signer` — present only for `signed` / `countersigned` events
