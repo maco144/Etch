@@ -60,7 +60,9 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
           </section>
         ) : (
           <section className="text-sm text-text-dim">
-            Chain created, no signing event yet recorded.
+            {chain.events[0]?.event_type === "scanned"
+              ? "Scanned from photos of a paper form. Any signatures are the pen signatures on the pages."
+              : "Chain created, no signing event yet recorded."}
           </section>
         )}
 
@@ -176,7 +178,7 @@ function ChainTable({ events }: { events: AssentReceipt[] }) {
               <td className="px-3 py-2 font-mono text-text-dim">
                 {e.event_index}
               </td>
-              <td className="px-3 py-2">{e.event_type}</td>
+              <td className="px-3 py-2">{e.event_type === "scanned" ? "scanned from photos" : e.event_type}</td>
               <td className="px-3 py-2 text-text-dim">
                 {formatDate(e.server_timestamp)}
               </td>

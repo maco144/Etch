@@ -9,11 +9,12 @@ import {
   type AssentChainResponse,
 } from "../lib/etch";
 import { sha256OfFile } from "../lib/hash";
+import { checkScanManifest, type ScanCheck } from "../lib/scan/verifyScan";
 
 type LoadState =
   | { kind: "idle" }
   | { kind: "hashing"; filename: string }
-  | { kind: "chain"; chain: AssentChainResponse; uploadedHash?: string }
+  | { kind: "chain"; chain: AssentChainResponse; uploadedHash?: string; scan?: ScanCheck }
   | { kind: "not-found"; hash: string }
   | { kind: "error"; message: string };
 
@@ -69,7 +70,14 @@ export default function Verify() {
         return;
       }
       const chain = await fetchDocumentChain(primaryDoc);
-      setState({ kind: "chain", chain, uploadedHash: hash });
+      let scan: ScanCheck | undefined;
+      if (chain.events[0]?.event_type === "scanned") {
+        // pdf-lib only loads for scanned documents, keeping Verify's entry chunk light.
+        const { readScanManifest } = await import("../lib/scan/assemble");
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        scan = await checkScanManifest(chain, await readScanManifest(bytes).catch(() => null));
+      }
+      setState({ kind: "chain", chain, uploadedHash: hash, scan });
     } catch (err) {
       if (err instanceof EtchApiError && err.status === 404) {
         setState({ kind: "not-found", hash });
@@ -89,6 +97,18 @@ export default function Verify() {
       <div className="max-w-4xl mx-auto px-6 py-10">
         <Heading subtitle={state.chain.document_id} />
         <VerifyChain chain={state.chain} uploadedHash={state.uploadedHash} />
+        {state.scan?.kind === "match" && (
+          <div className="card p-4 mt-4 max-w-3xl mx-auto text-sm border-success/40 bg-success/10 text-success">
+            Scan details match the chain: {state.scan.pages} page{state.scan.pages === 1 ? "" : "s"} from{" "}
+            {state.scan.photos} photo{state.scan.photos === 1 ? "" : "s"}, {state.scan.emptyHighlights} highlighted
+            spot{state.scan.emptyHighlights === 1 ? "" : "s"} flagged empty.
+          </div>
+        )}
+        {state.scan?.kind === "mismatch" && (
+          <div className="card p-4 mt-4 max-w-3xl mx-auto text-sm border-danger/40 bg-danger/10 text-danger">
+            Scan details don't match the chain record.
+          </div>
+        )}
         <UploadBox
           compact
           dragging={dragging}
