@@ -530,16 +530,49 @@ async function heuristicFields(page: PdfPage, viewport: Viewport, n: number): Pr
     return down(l.x1) && down(l.x2) && cellAbove(l) === null;
   };
 
+  // Some producers draw text in Type3 fonts with no Unicode map, so pdf.js
+  // hands back glyph codes, not letters (PA DHS's CD 338 reads its "PARENT /
+  // CARETAKER SIGNATURE" caption as `. )%#"1+ )`). No label on such a page
+  // means anything; its signature block has to be found by shape alone.
+  const readable = isReadable(words);
+
+  // A lone "X" at the start of a line is a sign-here mark, not a label and
+  // not writing on the line.
+  const markAt = (l: HLine) =>
+    words.find((w) => isSignMark(w) && w.y <= l.y + 1 && w.y >= l.y - lineHeight(w) * 1.4 && w.x + w.width >= l.x1 - 24 && w.x <= l.x1 + 24);
+
   // Lines that already have words sitting on them are underlined text or
   // table rules with content, not blanks.
   const occupied = (l: HLine) => {
     const top = cellAbove(l);
-    return words.some(
+    const on = words.filter(
       (w) =>
         w.y <= l.y + 1 &&
-        w.y >= (top !== null ? top : l.y - w.fontSize * 1.4) &&
-        spanOverlap(w.x, w.x + w.width, l.x1, l.x2) > 0.25,
+        // Unreadable text's sizes are as broken as its letters: assume body text.
+        w.y >= (top !== null ? top : l.y - (readable ? lineHeight(w) : 12) * 1.4) &&
+        spanOverlap(w.x, w.x + w.width, l.x1, l.x2) > 0.25 &&
+        !(top === null && isSignMark(w) && Math.abs(w.x - l.x1) < 24),
     );
+    if (readable) return on.length > 0;
+    // Unreadable text can't tell an "X" mark from writing: only text that
+    // fills a good part of the line counts as occupying it.
+    const covered = on.reduce((s, w) => s + Math.max(0, Math.min(w.x + w.width, l.x2) - Math.max(w.x, l.x1)), 0);
+    return covered > (l.x2 - l.x1) * 0.3;
+  };
+
+  /** Signature box over line `l`: as tall as the ink wants, never over the text or the signature line above. */
+  const signatureOn = (l: HLine, label: string, skip?: Run): DetectedField => {
+    const width = l.x2 - l.x1;
+    const textAbove = words
+      .filter((w) => w.y < l.y - 4 && spanOverlap(l.x1, l.x2, w.x, w.x + w.width) > 0 && w !== skip) // not the X sitting on the line
+      .map((w) => w.y + (readable ? w.fontSize : 12) * 0.25);
+    const linesAbove = [...lines, ...blanks]
+      .filter((o) => o !== l && o.y < l.y - 4 && spanOverlap(l.x1, l.x2, o.x1, o.x2) > 0.2)
+      .map((o) => o.y + 1);
+    const ceilings = [...textAbove, ...linesAbove];
+    const ceiling = ceilings.length ? Math.max(...ceilings) : -Infinity;
+    const height = clamp(Math.min(width * 0.25, l.y - ceiling - 1), 14, 44);
+    return { kind: "signature", source: "heuristic", page: n, x: l.x1, y: l.y - height, width: Math.max(width, 120), height, label };
   };
 
   const allLines = [
@@ -554,16 +587,57 @@ async function heuristicFields(page: PdfPage, viewport: Viewport, n: number): Pr
   ];
   allLines.sort((a, b) => a.y - b.y || a.x1 - b.x1);
 
+  if (!readable) {
+    // Shape only: a free-standing rule with a caption printed under it is a
+    // signature block. The widest in its row is the signature; shorter ones
+    // beside it are its date. Table rules and uncaptioned rules are left
+    // alone — with no words to go on, a wrong guess is worse than none.
+    const captioned = allLines.filter(
+      (l) =>
+        !l.typed &&
+        l.x2 - l.x1 >= 60 &&
+        cellAbove(l) === null &&
+        // A rule whose end meets a border is part of a grid (whose cell
+        // labels sit just under the rule, like captions). Signature lines
+        // float free.
+        !verticals.some((v) => (Math.abs(v.x - l.x1) < 3 || Math.abs(v.x - l.x2) < 3) && v.y1 <= l.y + 2 && v.y2 >= l.y - 2) &&
+        // Baselines only: these fonts' sizes are as broken as their text.
+        words.some((w) => w.y > l.y + 3 && w.y - l.y < 16 && spanOverlap(w.x, w.x + w.width, l.x1, l.x2) > 0.6),
+    );
+    for (const l of captioned) {
+      const row = captioned.filter((o) => Math.abs(o.y - l.y) < 3);
+      const widest = row.reduce((a, b) => (b.x2 - b.x1 > a.x2 - a.x1 ? b : a));
+      if (widest.x2 - widest.x1 < 150) continue;
+      if (l === widest) {
+        take(signatureOn(l, "signature"));
+        continue;
+      }
+      const fontSize = 11;
+      const height = fontSize * 1.15 + 3;
+      take({ kind: "text", source: "heuristic", page: n, x: l.x1, y: l.y - height + 1, width: l.x2 - l.x1, height, fontSize, value: "", label: "date", hint: "date" });
+    }
+    // Typed underscores are blanks whatever the text around them says.
+    for (const l of allLines.filter((b) => b.typed)) {
+      const height = 11 * 1.15 + 3;
+      take({ kind: "text", source: "heuristic", page: n, x: l.x1, y: l.y - height + 1, width: l.x2 - l.x1, height, fontSize: 11, value: "" });
+    }
+    return out;
+  }
+
   for (const l of allLines) {
     // In a table the blank is the whole empty cell and its label is the cell
     // to its left in the same row — never text in the row below.
     const cellTop = l.typed ? null : cellAbove(l);
-    const left =
+    let left =
       cellTop !== null
         ? nearestLeft(words.filter((w) => w.y > cellTop && w.y <= l.y + 1), l.x1, viewport.width)
         : labelLeftOf(words, l.x1, l.y);
-    const below = cellTop !== null ? undefined : captionBelow(words, l);
-    const label = norm(left?.str ?? below?.str ?? "");
+    // "X____" / an X over the line's start: the caption under the line says
+    // what it is ("Signature", "Date"); with no caption, it's a signature.
+    const mark = cellTop === null ? (left && isSignMark(left) ? left : markAt(l)) : undefined;
+    if (mark && left === mark) left = undefined;
+    const below = cellTop !== null ? undefined : captionBelow(words, l, !!mark);
+    const label = norm(left?.str ?? below?.str ?? (mark ? "signature" : ""));
     const fontSize = clamp(left?.fontSize ?? below?.fontSize ?? 11, MIN_FONT_PT, MAX_FONT_PT);
     const width = l.x2 - l.x1;
     // A drawn rule with no label anywhere near it is decoration (panel
@@ -571,18 +645,7 @@ async function heuristicFields(page: PdfPage, viewport: Viewport, n: number): Pr
     if (!l.typed && !label) continue;
 
     if (SIGNATURE_LABEL.test(label)) {
-      // As tall as the ink wants, but never over the text above the line.
-      const textAbove = words
-        .filter((w) => w.y < l.y - 2 && spanOverlap(l.x1, l.x2, w.x, w.x + w.width) > 0 && w !== left)
-        .map((w) => w.y + w.fontSize * 0.25);
-      // …nor over the signature line above it in a stacked block.
-      const linesAbove = [...lines, ...blanks]
-        .filter((o) => o !== l && o.y < l.y - 4 && spanOverlap(l.x1, l.x2, o.x1, o.x2) > 0.2)
-        .map((o) => o.y + 1);
-      const ceilings = [...textAbove, ...linesAbove];
-      const ceiling = ceilings.length ? Math.max(...ceilings) : -Infinity;
-      const height = clamp(Math.min(width * 0.25, l.y - ceiling - 1), 14, 44);
-      take({ kind: "signature", source: "heuristic", page: n, x: l.x1, y: l.y - height, width: Math.max(width, 120), height, label });
+      take(signatureOn(l, label, left ?? mark));
       continue;
     }
     const height = fontSize * 1.15 + 3;
@@ -641,6 +704,29 @@ async function heuristicFields(page: PdfPage, viewport: Viewport, n: number): Pr
   return out;
 }
 
+/** A lone "X" — printed where the signer should sign. */
+function isSignMark(w: Run): boolean {
+  return /^[xX×]$/.test(w.str.trim());
+}
+
+// Words any page of English prose or form labels is full of. A page whose
+// text has almost none of them is glyph codes, not words.
+const COMMON_WORDS = new Set(
+  "the of and to in is for on or by be are this that with as at your you if not any from date name signature have will an all".split(" "),
+);
+
+function isReadable(words: Run[]): boolean {
+  // Too little text to judge (a short sign-off page): trust it.
+  if (words.reduce((s, w) => s + w.str.replace(/\s/g, "").length, 0) < 200) return true;
+  const tokens = words.flatMap((w) => w.str.toLowerCase().match(/[a-z]{2,}/g) ?? []);
+  return tokens.filter((t) => COMMON_WORDS.has(t)).length >= Math.max(1, tokens.length * 0.04);
+}
+
+/** Height to look above a baseline for. Type3 text can report a 200pt size; no form prints that. */
+function lineHeight(w: Run): number {
+  return Math.min(w.fontSize, 24);
+}
+
 function norm(s: string): string {
   return s.toLowerCase().replace(/[:*]/g, "").replace(/\s+/g, " ").trim();
 }
@@ -684,7 +770,7 @@ function nearestLeft(words: Run[], x: number, maxGap = 160): Run | undefined {
  * signature block. Captions are a few words; a sentence under a rule is just
  * the next paragraph.
  */
-function captionBelow(words: Run[], l: HLine): Run | undefined {
+function captionBelow(words: Run[], l: HLine, anywhere = false): Run | undefined {
   return words.find(
     (w) =>
       w.y - w.fontSize > l.y - 2 &&
@@ -693,7 +779,9 @@ function captionBelow(words: Run[], l: HLine): Run | undefined {
       w.str.trim().split(/\s+/).length <= 4 &&
       // Flush with the line's start, or centered under it — not a word
       // that happens to fall under it mid-sentence.
-      (Math.abs(w.x - l.x1) < 12 || Math.abs(w.x + w.width / 2 - (l.x1 + l.x2) / 2) < (l.x2 - l.x1) * 0.15),
+      // An "X" mark already says the line is a blank; then any caption under
+      // it names it, however it's aligned.
+      (anywhere || Math.abs(w.x - l.x1) < 12 || Math.abs(w.x + w.width / 2 - (l.x1 + l.x2) / 2) < (l.x2 - l.x1) * 0.15),
   );
 }
 

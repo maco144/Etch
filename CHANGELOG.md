@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent finds signature lines on two more kinds of flat form.** A lone `X` before or over a
+  line is now read as a sign-here mark: the caption under the line names the field ("Parent/Caretaker
+  Signature" → signature, "Date" → date), where before the `X` itself became the label and the line
+  a plain text blank. Pages whose text is drawn in Type3 fonts with no Unicode map (PA DHS's CD 338
+  reads as glyph codes) are now recognised as unreadable: their signature block is found by shape (the
+  widest free-standing captioned rule is the signature, a shorter one beside it the date), and their
+  broken font sizes no longer make every rule look written on. Regression tests run both blank forms
+  through detection in Node.
 - **The legacy chain survives a restart.** The global chain behind `/v1/proof` and `/v1/c2pa` lived
   only in memory, so after every restart the next write got leaf 0 again. It collided with the stored
   leaf, failed to persist, and still returned a receipt. The server now restores it from `etch_proofs`
