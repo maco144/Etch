@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that Etch never sees. The invite is encrypted, and a 12-character code read out by the approver catches a
   leaked link. The MCP server can list approvers but not add them. The PLC demo uses it, and its offline
   checker verifies the approver's signature.
+- **Approval replay page** (`site/approval`, https://etch.locker/approval/). Steps through a recorded run of the
+  PLC demo and checks its evidence in the visitor's browser. `tests/test_approval_replay.py` keeps that
+  checker in agreement with `verify.py`.
 - **PLC approval demo** (`examples/plc_approval`). An agent proposes a setpoint change, a person signs
   it in Assent, and only then does a gateway write it to a simulated PLC over Modbus TCP. Every step is
   signed and committed to Etch, including refusals and changes made behind the gateway's back. The
@@ -31,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The homepage install command** named `etch`, which is someone else's package. It is `etch-provenance`.
 - **Tapping the signature box asks a registered approver for their passkey.** It opened the drawing pad, and
   the drawn signature was then refused.
 - **Assent documents fit phone screens.** Pages were always drawn at desktop width and ran off the side.

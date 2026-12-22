@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Prove a person approved it | Etch</title>
+<meta name="description" content="An AI agent wants to change a factory oven. Watch two attempts get refused and one get approved, then check the evidence in your own browser.">
+<meta property="og:title" content="Prove a person approved it">
+<meta property="og:description" content="An AI agent wants to change a factory oven. Replay a real run, then check the evidence in your own browser.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://etch.locker/approval/">
+<meta property="og:image" content="https://etch.locker/approval/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://etch.locker/approval/">
+<link rel="icon" href="data:,">
+<meta name="chain-root" content="fe562400e5802a169cd7b0a3aceb2527f1b181ba5f48c1484a40eac49012fe44">
+<style>
+:root {
+  --bg: #0a0a0f; --bg-surface: #12121a; --bg-elevated: #1a1a26; --border: #2a2a3a;
+  --text: #e4e4ef; --text-dim: #a0a0b6; --accent: #7c6aff; --accent-dim: #5a4ad4; --link: #9d90ff;
+  --green: #34d399; --red: #f87171;
+  --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { font: 17px/1.6 var(--sans); background: var(--bg); color: var(--text); -webkit-font-smoothing: antialiased; }
+a { color: var(--link); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+.wrap { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+nav { border-bottom: 1px solid var(--border); }
+nav .wrap { display: flex; justify-content: space-between; align-items: center; height: 56px; font-size: 15px; }
+nav a { color: var(--text-dim); text-decoration: none; } nav a:hover { color: var(--text); }
+nav .logo { font: 700 18px var(--mono); color: var(--text); letter-spacing: .05em; }
+nav div div { display: flex; gap: 24px; }
+
+header { padding: 72px 0 40px; }
+h1 { font-size: clamp(2.1rem, 5.4vw, 3.6rem); line-height: 1.08; letter-spacing: -.025em; font-weight: 700; text-wrap: balance; }
+header p { color: var(--text-dim); font-size: 1.15rem; max-width: 62ch; margin-top: 20px; }
+h2 { font-size: clamp(1.5rem, 3.2vw, 2.1rem); line-height: 1.2; letter-spacing: -.02em; }
+button { font: 600 16px/1.2 var(--sans); padding: 12px 18px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--bg-elevated); color: var(--text); cursor: pointer; }
+button:hover:not(:disabled) { border-color: #6a6a86; } button:disabled { opacity: .4; cursor: default; }
+button.main { background: var(--accent-dim); border-color: var(--accent-dim); color: #fff; }
+button.main:hover:not(:disabled) { background: #6a59e4; border-color: #6a59e4; }
+.row { display: flex; flex-wrap: wrap; gap: 12px; }
+
+.replay { background: var(--bg-surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+.readout { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 24px 28px 0; }
+.readout p { color: var(--text-dim); font-size: 15px; }
+.readout b { font-size: clamp(2.4rem, 6vw, 3.6rem); line-height: 1; letter-spacing: -.02em; font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+svg { display: block; width: 100%; height: 200px; }
+svg text { font: 14px var(--sans); fill: var(--text-dim); } svg .strong { font-weight: 600; }
+.grid { stroke: var(--border); } .set { fill: none; stroke: var(--text); stroke-width: 3; }
+.try { stroke: var(--red); stroke-width: 2.5; stroke-dasharray: 3 6; } .cross { stroke: var(--red); stroke-width: 3; stroke-linecap: round; }
+.rise { stroke: var(--green); stroke-width: 4; } svg .no { fill: var(--red); } svg .yes { fill: var(--green); }
+.scene { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); border-top: 1px solid var(--border); }
+.now { padding: 26px 28px 28px; display: flex; flex-direction: column; }
+.now h2 { min-height: 2.4em; } .now p { color: var(--text-dim); margin: 12px 0 22px; min-height: 6.4em; max-width: 54ch; }
+.now .row { margin-top: auto; }
+.now.no h2 { color: var(--red); } .now.yes h2 { color: var(--green); }
+ol { list-style: none; border-left: 1px solid var(--border); padding: 12px 0; }
+ol button { display: grid; grid-template-columns: 74px 1fr; gap: 12px; width: 100%; text-align: left; border: 0; border-radius: 0;
+  background: none; padding: 11px 24px; font-weight: 400; color: var(--text-dim); }
+ol button time { font-variant-numeric: tabular-nums; } ol button:hover { background: var(--bg-elevated); }
+ol button[aria-current] { background: var(--bg-elevated); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 var(--accent); }
+
+section { padding: 84px 0 0; } section > p, .two p { color: var(--text-dim); max-width: 66ch; margin-top: 12px; }
+#check .row { margin-top: 24px; }
+#result { margin-top: 20px; padding: 20px 24px; border-radius: 10px; background: var(--bg-surface); border-left: 4px solid var(--border); min-height: 104px; }
+#result b { display: block; font-size: 1.2rem; } #result span { color: var(--text-dim); display: block; margin-top: 4px; }
+#result.ok { border-color: var(--green); } #result.ok b { color: var(--green); } #result.bad { border-color: var(--red); } #result.bad b { color: var(--red); }
+code { font: 14px/1.6 var(--mono); overflow-wrap: anywhere; color: var(--text); }
+pre { margin-top: 14px; padding: 14px 18px; background: var(--bg-surface); border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px 56px; } .two ul { padding-left: 1.1em; margin-top: 14px; color: var(--text-dim); } .two li { margin-top: 10px; }
+.ask { margin-top: 84px; padding: 44px 0 72px; border-top: 1px solid var(--border); } .ask p { color: var(--text-dim); max-width: 60ch; margin: 12px 0 0; }
+@media (max-width: 760px) {
+  header { padding: 44px 0 28px; } .scene, .two { grid-template-columns: 1fr; } ol { border-left: 0; border-top: 1px solid var(--border); }
+  .readout, .now { padding-left: 18px; padding-right: 18px; } ol button { padding: 11px 18px; } .now h2, .now p { min-height: 0; }
+  section { padding-top: 60px; }
+}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><a href="/" class="logo">etch</a><div><a href="/assent/">Assent</a><a href="https://github.com/maco144/Etch">GitHub</a></div></div></nav>
+
+<main class="wrap">
+<header>
+  <h1>Three tries to change the oven.<br>One approval that counts.</h1>
+  <p>An AI agent wants to change a factory oven, and only one person is allowed to say yes. Replay a run recorded on December 22, 2026, then check the evidence in your own browser.</p>
+</header>
+
+<div class="replay">
+  <div class="readout"><p>Curing oven, line 3<br>Setpoint</p><b id="set">365 °F</b></div>
+  <svg id="chart" role="img" aria-label="The oven setpoint stays at 365 °F through two refused attempts, then moves to 372 °F after approval"></svg>
+  <div class="scene">
+    <div class="now" id="now" aria-live="polite">
+      <h2 id="title"></h2><p id="text"></p>
+      <div class="row"><button class="main" id="play">Play the run</button><button id="next">Next step</button></div>
+    </div>
+    <ol id="steps"></ol>
+  </div>
+</div>
+
+<section id="check">
+  <h2>Check the evidence yourself</h2>
+  <p>The run left a file of 10 records, each signed and chained to the one before. Your browser checks all of it here, without asking our server whether it's true. Try changing something first.</p>
+  <div class="row">
+    <button class="main" data-tamper="">Check the original</button>
+    <button data-tamper="number">Change 372 to 378</button>
+    <button data-tamper="signer">Change who approved it</button>
+    <button data-tamper="remove">Delete the last record</button>
+  </div>
+  <div id="result" role="status"><span>Pick one to see what the check finds.</span></div>
+  <p>Don't trust this page? <a href="evidence.json" download>Download the evidence</a> and check it offline with <a href="https://github.com/maco144/Etch/blob/main/examples/plc_approval/verify.py">a short Python script</a>:</p>
+  <pre><code id="command"></code></pre>
+</section>
+
+<section class="two">
+  <div>
+    <h2>What this proves</h2>
+    <ul>
+      <li>The approver's passkey signed this exact change, after their phone checked a fingerprint, face or PIN.</li>
+      <li>The approval was recorded before the oven moved.</li>
+      <li>Nobody has edited, removed or reordered a record since, up to the last code in that command. In real use, someone outside the plant keeps that code.</li>
+    </ul>
+  </div>
+  <div>
+    <h2>What it doesn't</h2>
+    <ul>
+      <li>The oven is simulated and the agent follows a script. The machine protocol (Modbus), phone, passkey and signatures are real.</li>
+      <li>Dana Ruiz is a made-up name, and we played every part, including the impostor. In real use, you confirm each approver once, by a code they read to you.</li>
+      <li>It can't stop someone changing the oven at its own panel. It records that as unapproved.</li>
+    </ul>
+  </div>
+</section>
+
+<div class="ask">
+  <h2>Do your agents need a person's approval?</h2>
+  <p>The same check works for a purchase order, a batch hold or a deploy. <a href="mailto:alex@risingsun.name?subject=Approval%20demo">Email Alex</a> to approve a change from your own phone, or <a href="https://github.com/maco144/Etch/tree/main/examples/plc_approval">run the demo yourself</a>.</p>
+</div>
+</main>
+
+<script type="module">
+import { verify, TAMPER } from "./verify.js";
+
+const $ = (id) => document.getElementById(id);
+const root = document.querySelector("meta[name=chain-root]").content;
+$("command").textContent = `python verify.py evidence.json --root ${root}`;
+
+// Which records each step shows. Times come from the evidence file.
+const STEPS = [
+  { record: 1, short: "Dana registers a passkey", title: "Dana Ruiz becomes the only approver",
+    text: "Dana makes a passkey on their phone and reads a code to the plant to confirm it. From now on, only that passkey can approve a change." },
+  { record: 2, short: "The agent asks for 378 °F", title: "The agent asks to go from 365 to 378 °F",
+    text: "It says the coating is under-cured since a heavier glass started. The request goes to Dana. Nothing moves." },
+  { record: 4, short: "The agent tries anyway", tone: "no", title: "Refused: nobody has signed",
+    text: "The agent tries to write to the oven without waiting. The gateway in front of the oven says no, and records the attempt." },
+  { record: 5, short: "An impostor signs as Dana", tone: "no", title: "Refused: that wasn't Dana's passkey",
+    text: "Someone with the link draws a signature under Dana's name. It looks signed, but Dana's passkey didn't sign it, so the oven stays put." },
+  { record: 6, short: "The agent asks for 372 °F", title: "The agent asks again, for 372 °F",
+    text: "A new, smaller change means a new document and a new approval. The old one can't be reused." },
+  { record: 9, short: "Dana approves on a phone", tone: "yes", title: "Approved. The oven moves to 372 °F",
+    text: "Dana unlocks the passkey on their phone and signs this exact change. The gateway checks it, records it, and only then writes to the oven." },
+];
+
+const el = (tag, attrs, text) => {
+  const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text) e.textContent = text;
+  return e;
+};
+let step = 0, timer = null;
+
+function draw() {
+  const svg = $("chart"), W = svg.clientWidth, H = 200, L = 54, R = 24, small = W < 600;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+  const x = (i) => L + ((i + 0.5) / STEPS.length) * (W - L - R), y = (v) => 44 + ((380 - v) / 20) * (H - 66);
+  for (const v of [365, 372, 378]) svg.append(el("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), el("text", { x: 14, y: y(v) + 5 }, v));
+  const end = step === 5 ? W - R : x(step);
+  svg.append(el("path", { class: "set", d: `M${L},${y(365)}H${step === 5 ? x(5) : end}` }));
+  for (const i of [2, 3]) if (step >= i) {
+    const top = y(376), cx = x(i), s = 7;
+    svg.append(el("line", { class: "try", x1: cx, x2: cx, y1: y(365) - 4, y2: top + 12 }),
+      el("path", { class: "cross", d: `M${cx - s},${top - s}l${2 * s},${2 * s}M${cx + s},${top - s}l${-2 * s},${2 * s}` }),
+      small && i === 3 ? el("g", {}) : el("text", { class: "no strong", x: small && step > 2 ? (x(2) + x(3)) / 2 : cx, y: 24, "text-anchor": "middle" },
+        small && step > 2 ? "Refused twice" : "Refused"));
+  }
+  if (step === 5) svg.append(el("line", { class: "rise", x1: x(5), x2: x(5), y1: y(365) + 1.5, y2: y(372) - 1.5 }),
+    el("path", { class: "set", d: `M${x(5)},${y(372)}H${end}` }),
+    el("text", { class: "yes strong", x: x(5), y: 24, "text-anchor": "middle" }, small ? "Approved" : "Approved by Dana"));
+}
+
+function show(i) {
+  step = i;
+  const s = STEPS[i], tidy = (t) => t.replaceAll(" °F", "\u00a0°F");
+  $("title").textContent = tidy(s.title); $("text").textContent = tidy(s.text); $("now").className = `now ${s.tone ?? ""}`;
+  $("set").textContent = i === 5 ? "372 °F" : "365 °F";
+  $("next").disabled = i === STEPS.length - 1;
+  [...$("steps").children].forEach((li, n) => n === i ? li.firstChild.setAttribute("aria-current", "step") : li.firstChild.removeAttribute("aria-current"));
+  draw();
+}
+function stop() { clearInterval(timer); timer = null; $("play").textContent = step === 5 ? "Play again" : "Play the run"; }
+$("play").onclick = () => {
+  if (timer) return stop();
+  show(0); $("play").textContent = "Pause";
+  timer = setInterval(() => { show(step + 1); if (step === 5) stop(); }, 4200);
+};
+$("next").onclick = () => { show(step + 1); stop(); };
+
+const evidence = await (await fetch("evidence.json")).json();
+STEPS.forEach((s, i) => {
+  const li = document.createElement("li"), b = document.createElement("button"), t = document.createElement("time"), d = document.createElement("span");
+  const at = JSON.parse(evidence.records[s.record].signed_json).at;
+  t.dateTime = at; t.textContent = at.slice(11, 19); t.title = "UTC"; d.textContent = s.short;
+  b.append(t, d); b.onclick = () => { show(i); stop(); }; li.append(b); $("steps").append(li);
+});
+show(0); addEventListener("resize", draw);
+
+const DID = { number: "We changed 372 °F to 378 °F in the last record.", signer: "We changed the approver's name to Sam Cole.", remove: "We deleted the record of the oven moving." };
+for (const b of document.querySelectorAll("[data-tamper]")) b.onclick = async () => {
+  const how = b.dataset.tamper, r = await verify(how ? TAMPER[how](evidence) : evidence, root);
+  const box = $("result"), head = document.createElement("b"), text = document.createElement("span");
+  box.className = r.ok ? "ok" : "bad";
+  head.textContent = r.ok ? `${r.count} records, unaltered and in order` : "Caught";
+  const first = r.problems[0] ?? "";
+  text.textContent = r.ok ? `${r.approved} change, approved with the registered passkey. 0 unapproved.` : `${DID[how] ?? ""} The check says: ${first}.`;
+  box.replaceChildren(head, text);
+  if (!r.gatewaySignaturesChecked) {
+    const note = document.createElement("span");
+    note.textContent = "This browser can't check the gateway's own signatures. The chain and the passkey were still checked; the Python script checks everything.";
+    box.append(note);
+  }
+};
+</script>
+</body>
+</html>

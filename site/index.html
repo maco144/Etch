@@ -305,7 +305,9 @@ footer {
 
 /* ── Mobile ── */
 @media (max-width: 640px) {
-  .nav-links { gap: 16px; }
+  .nav-links { gap: 14px; }
+  .nav-links a { white-space: nowrap; }
+  .nav-links a:is([href="#how-it-works"], [href="#quickstart"], [href="#api"]) { display: none; }
   .nav-links a { font-size: 0.8rem; }
   section { padding: 64px 0; }
   .hero { padding: 120px 0 64px; }
@@ -323,6 +325,7 @@ footer {
     <div class="nav-links">
       <a href="#how-it-works">How It Works</a>
       <a href="#products">Products</a>
+      <a href="/approval/">Demo</a>
       <a href="#quickstart">Quick Start</a>
       <a href="#api">API</a>
       <a href="#pricing">Pricing</a>
@@ -340,7 +343,7 @@ footer {
       <a href="#quickstart" class="btn btn-primary">Get Started</a>
       <a href="https://github.com/maco144/Etch" class="btn btn-secondary">View on GitHub</a>
     </div>
-    <div class="install-bar"><span>$</span> pip install etch</div>
+    <div class="install-bar"><span>$</span> pip install etch-provenance</div>
 
     <!-- Chain visualization -->
     <div class="chain-vis" id="chain-vis">
@@ -458,7 +461,7 @@ footer {
         <p>DocuSign, except the PDF never leaves your browser. Sign locally or send to a
         counterparty end-to-end encrypted; the audit trail is a public, offline-verifiable
         chain. No account, no upload, no vendor to outlive.
-        <a href="/assent/">Open Assent &rarr;</a></p>
+        <a href="/assent/">Open Assent &rarr;</a> <a href="/approval/">Watch it approve an AI agent&rsquo;s change &rarr;</a></p>
       </div>
 
       <div class="feature fade-in">

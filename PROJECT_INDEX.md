@@ -84,6 +84,7 @@ etch/
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
 │   ├── index.html          # Landing page (dark theme, self-contained)
+│   ├── approval/           # Replay of a recorded PLC approval run; verify.js mirrors examples/plc_approval/verify.py
 │   └── assent/             # Built React SPA (output of `vite build` in assent-app/)
 ├── .github/workflows/
 │   ├── ci.yml              # Test matrix: Python 3.11/3.12/3.13, ruff lint, assent-frontend (tsc + vite build)
