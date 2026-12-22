@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Sample debrief page** (`site/debrief`, https://etch.locker/debrief/). A fictional night-shift debrief with a real
+  receipt on the public chain. Visitors edit any line, or forge the receipt, and their browser shows it was caught.
+  Never edit `debrief.json`: its stamp is permanent, and `tests/test_debrief.py` fails if the files drift from it.
+
 ## [0.4.0] — 2026-12-22
 
 ### Changed

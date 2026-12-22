@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Edit this debrief and get caught | Etch</title>
+<meta name="description" content="A sample night-shift debrief with a real receipt. Change any line and your browser shows it was altered.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#070907">
+<style>
+@font-face { font-family: "JetBrains Mono"; src: url(../fonts/JetBrainsMono.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+/* Same tokens and type as the homepage (site/index.html). */
+:root { --bg: #070907; --panel: #0d110e; --raised: #151b17; --line: #243028; --fg: #dfe9e1; --dim: #97a69b;
+  --green: #62e08c; --amber: #ffb84d; --red: #ff6f61; --ease: cubic-bezier(.22,1,.36,1); }
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { background: var(--bg); } html { -webkit-text-size-adjust: 100%; }
+body { font: 400 16px/1.6 "JetBrains Mono", ui-monospace, Consolas, monospace; color: var(--fg); font-variant-ligatures: none; }
+::selection { background: var(--green); color: var(--bg); }
+a { color: var(--fg); text-decoration-color: var(--green); text-underline-offset: .28em; text-decoration-thickness: 1px; } a:hover { color: var(--green); }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 48px; }
+nav { border-bottom: 1px solid var(--line); } nav .wrap { display: flex; align-items: center; height: 56px; }
+nav a { font-size: 18px; font-weight: 700; text-decoration: none; }
+header { padding: 64px 0 40px; }
+h1, h2 { font-weight: 500; text-wrap: balance; }
+h1 { font-size: clamp(1.9rem, 4.2vw, 3.6rem); line-height: 1.08; letter-spacing: -.05em; }
+header p { color: var(--dim); max-width: 64ch; margin-top: 22px; }
+h2 { font-size: clamp(1.4rem, 2.4vw, 2rem); line-height: 1.2; letter-spacing: -.04em; }
+.demo { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); align-items: start; gap: 24px; }
+.paper { background: var(--panel); padding: 28px; }
+.paper .meta { color: var(--dim); font-size: 14px; margin-top: 6px; }
+.paper h2 + .meta + p { margin: 20px 0 24px; }
+[contenteditable] { border-bottom: 1px dashed transparent; cursor: text; overflow-wrap: anywhere; } [contenteditable]:hover { border-color: var(--dim); }
+[contenteditable].edited { color: var(--red); border-color: var(--red); }
+.event { display: grid; grid-template-columns: 64px 104px minmax(0, 1fr); gap: 14px; padding: 14px 0; border-top: 1px solid var(--line); }
+.event .src { color: var(--dim); font-size: 14px; line-height: 1.8; }
+aside { position: sticky; top: 20px; }
+#verdict { background: var(--panel); border-left: 3px solid var(--line); padding: 24px; min-height: 13.5em; }
+#verdict b { display: block; font-size: 1.7rem; font-weight: 500; line-height: 1.15; letter-spacing: -.04em; }
+#verdict p { color: var(--dim); margin-top: 12px; }
+#verdict.ok { border-color: var(--green); } .ok b { color: var(--green); } #verdict.bad { border-color: var(--red); } .bad b { color: var(--red); }
+.buttons { display: grid; gap: 10px; margin-top: 14px; }
+button { font: 500 15px/1.3 "JetBrains Mono", ui-monospace, monospace; text-align: left; padding: 13px 18px; border: 1px solid var(--line); color: var(--fg); cursor: pointer;
+  background: linear-gradient(var(--green), var(--green)) no-repeat 0 100% / 100% 0; transition: background-size .35s var(--ease), color .2s; }
+button:hover:not(:disabled) { background-size: 100% 100%; color: var(--bg); } button:disabled { opacity: .4; cursor: default; }
+section { padding-top: 96px; } section p, li { color: var(--dim); max-width: 66ch; } section p { margin-top: 18px; }
+dl { margin-top: 22px; } dl div { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+dt { color: var(--dim); } dd { overflow-wrap: anywhere; font-size: 14px; line-height: 1.8; } dd.bad { color: var(--red); }
+pre { font: inherit; font-size: 14px; margin-top: 16px; padding: 16px 20px; background: var(--panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 48px 72px; } ul { list-style: none; margin-top: 20px; } li { padding: 13px 0; border-top: 1px solid var(--line); }
+footer { padding: 88px 0; color: var(--dim); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+@media (max-width: 860px) {
+  .wrap { padding: 0 20px; } header { padding: 40px 0 28px; } .demo, .two { grid-template-columns: minmax(0, 1fr); }
+  .paper { padding: 20px 16px; } aside { position: static; grid-row: 1; } #verdict { min-height: 0; padding: 18px; }
+  .event { grid-template-columns: 56px minmax(0, 1fr); gap: 2px 12px; } .event .txt { grid-column: 2; } dl div { grid-template-columns: 1fr; gap: 2px; } section { padding-top: 72px; }
+}
+</style>
+</head>
+<body>
+<nav><div class="wrap"><a href="https://etch.locker">etch</a></div></nav>
+<main class="wrap">
+<header>
+  <h1>Edit this debrief.<br>You'll get caught.</h1>
+  <p>The first alert waited 19 minutes for a response. Suppose someone wants that to go away. Click any line below and change it. The site and events are made up; the receipt is real.</p>
+</header>
+
+<div class="demo">
+  <article class="paper">
+    <h2 id="site"></h2><p class="meta" id="shift"></p>
+    <p id="summary"></p>
+    <div id="events"></div>
+  </article>
+  <aside>
+    <div id="verdict" role="status"><b>Checking</b></div>
+    <div class="buttons">
+      <button id="tidy">Make the response 2 minutes</button>
+      <button id="forge" disabled>Forge a matching receipt too</button>
+      <button id="restore" disabled>Put the original back</button>
+    </div>
+  </aside>
+</div>
+
+<section>
+  <h2>What your browser just compared</h2>
+  <dl>
+    <div><dt>This debrief's fingerprint</dt><dd id="now"></dd></div>
+    <div><dt>Fingerprint in the receipt</dt><dd id="stamped"></dd></div>
+    <div><dt>Chain root in the receipt</dt><dd id="root"></dd></div>
+    <div><dt>Chain root you hold</dt><dd id="held"></dd></div>
+  </dl>
+  <p>Stamping sent Etch the fingerprint and a sample ID, never the debrief's text. <a href="https://etch.locker/v1/assent/records/rec_ew_3bzGE5iBB/proof">See Etch's own copy of the receipt</a>.</p>
+</section>
+
+<section>
+  <h2>Check it without this page</h2>
+  <p>Get the <a href="debrief.json" download>debrief</a>, the <a href="receipt.json" download>receipt</a> and a <a href="verify.py" download>short Python script</a>. It runs offline and needs nothing installed besides Python.</p>
+  <pre>python verify.py debrief.json receipt.json --root 99f8f277545e7e6839f5bafad70fae5c2bc5e5e3d136170e87f4514e3ad571cb</pre>
+</section>
+
+<section class="two">
+  <div><h2>What this proves</h2><ul>
+    <li>This exact text existed when it was stamped, on <span id="when"></span>.</li>
+    <li>Nobody has changed a character since, including whoever runs the database it's stored in.</li>
+    <li>A forged receipt fails too, as long as someone outside keeps the chain root.</li>
+  </ul></div>
+  <div><h2>What it doesn't</h2><ul>
+    <li>It can't tell you the debrief was right to begin with. Stamping each alert as it fires closes most of that gap.</li>
+    <li>This sample was stamped once, as a finished debrief.</li>
+    <li>It shows that something changed, not who changed it.</li>
+  </ul></div>
+</section>
+<footer>Questions? <a href="mailto:alex@risingsun.name?subject=Debrief%20receipts">Email Alex</a>.</footer>
+</main>
+
+<script type="application/json" id="debrief">{"kind":"site.debrief/1","notice":"Sample. The site, people and events are fictional.","site":"Alder Creek substation (fictional)","shift":"Night shift, December 21 to 22, 2026, local time","summary":"An unfamiliar transmitter appeared near the north fence at 02:14 and left at 02:41. A cooling fan drew unusual current during the same period. The first alert waited 19 minutes for a response.","events":[{"time":"22:00","source":"Radio","text":"Shift starts. Radio activity matches a typical night."},{"time":"02:14","source":"Radio","text":"New transmitter near the north fence. Not seen at this site before. Alert sent to the duty desk."},{"time":"02:17","source":"Equipment","text":"Transformer 2 cooling fan current is outside its normal range."},{"time":"02:33","source":"Duty desk","text":"Alert acknowledged by J. Marsh. Patrol sent to the north fence."},{"time":"02:41","source":"Radio","text":"The transmitter is gone. Radio activity is back to normal."},{"time":"02:52","source":"Patrol","text":"North fence checked. Nobody found. Fan 2 cabinet door found open and closed again."}]}</script>
+<script type="application/json" id="receipt">{"object":"inclusion_proof","record_id":"rec_ew_3bzGE5iBB","leaf_index":173,"leaf_hash":"03b8aaff44a5fab6b6cac55c75b6d0be4ddc63e4d6405a05a4bf6913dc2b0a56","mmr_root":"99f8f277545e7e6839f5bafad70fae5c2bc5e5e3d136170e87f4514e3ad571cb","prev_root":"b00d88bc2bcba5a6a5eac17150015f0e0f7f6c4c51083fcbf1ed4c23dab05814","payload_hash":"097abf4225860b26fbe9a2b54da9e5cba5322f50d99a300e57f646aea322f307","payload_json":"{\"event_sha256\": \"cb38e651818f90f0f4d91c0072e6b913306caf67d59810088d03bc7228f70ace\", \"external_id\": \"sample-debrief-2026-12-22\", \"namespace\": \"assent_public\", \"record_hash\": \"3ca98533bc1f184acdc827638143328948b4c2d970c59384ff912c389b98e255\", \"record_type\": \"assent.event\", \"registered_at\": 1797979291.5984006}","event_json":"{\"document_hash\": \"3ca98533bc1f184acdc827638143328948b4c2d970c59384ff912c389b98e255\", \"document_id\": \"sample-debrief-2026-12-22\", \"event_index\": 0, \"event_type\": \"created\", \"kind\": \"assent.event\", \"schema_version\": 1}","timestamp":1797979291.5984166,"algorithm":"sha256","verification_steps":["payload_hash = SHA256(payload_json)  -- payload_json exactly as returned, byte for byte","JSON.parse(payload_json).record_hash == SHA256 of your content","leaf_hash = SHA256(prev_root + ':' + 'record_commit' + ':' + payload_hash + ':' + timestamp)","mmr_root = SHA256(prev_root + ':' + leaf_hash)","JSON.parse(payload_json).event_sha256 == SHA256(event_json)  -- event_json exactly as returned; it names the signer, event type and position. Records written before this was added have neither field"]}</script>
+<script>
+const $ = (id) => document.getElementById(id);
+const ORIGINAL = $("debrief").textContent, RECEIPT = JSON.parse($("receipt").textContent), HELD = RECEIPT.mmr_root;
+const sha256 = async (text) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)))]
+  .map((b) => b.toString(16).padStart(2, "0")).join("");
+let doc = JSON.parse(ORIGINAL), receipt = RECEIPT, run = 0;
+
+/** The same checks as verify.py. */
+async function problems(text, proof, root) {
+  const found = [];
+  if (JSON.parse(proof.payload_json).record_hash !== await sha256(text)) found.push("debrief");
+  if (await sha256(proof.payload_json) !== proof.payload_hash) found.push("payload");
+  if (await sha256(`${proof.prev_root}:record_commit:${proof.payload_hash}:${proof.timestamp}`) !== proof.leaf_hash) found.push("leaf");
+  if (await sha256(`${proof.prev_root}:${proof.leaf_hash}`) !== proof.mmr_root) found.push("chain");
+  if (proof.mmr_root !== root) found.push("root");
+  return found;
+}
+
+/** What a determined forger would do: recompute every hash in the receipt for the edited text. */
+async function forge(text) {
+  const payload = JSON.parse(RECEIPT.payload_json), p = { ...RECEIPT };
+  p.payload_json = RECEIPT.payload_json.replace(payload.record_hash, await sha256(text));
+  p.payload_hash = await sha256(p.payload_json);
+  p.leaf_hash = await sha256(`${p.prev_root}:record_commit:${p.payload_hash}:${p.timestamp}`);
+  p.mmr_root = await sha256(`${p.prev_root}:${p.leaf_hash}`);
+  return p;
+}
+
+const stampedAt = new Date(RECEIPT.timestamp * 1000).toISOString().slice(0, 19).replace("T", " ") + " UTC";
+$("when").textContent = stampedAt;
+
+async function check() {
+  const mine = ++run, text = JSON.stringify(doc), current = receipt;
+  const found = await problems(text, current, HELD), hash = await sha256(text);
+  if (mine !== run) return;
+  const changed = text !== ORIGINAL, forged = current !== RECEIPT;
+  const [title, body] = !found.length ? ["Unaltered", `Every character matches what was stamped on ${stampedAt}.`]
+    : found.includes("debrief") ? ["Altered", "This is not the debrief that was stamped. Its fingerprint no longer matches the receipt."]
+    : ["Forged", "The debrief and receipt now agree with each other, but the receipt leads to a different chain root than the one you hold."];
+  const b = document.createElement("b"), p = document.createElement("p");
+  b.textContent = title; p.textContent = body; $("verdict").replaceChildren(b, p);
+  $("verdict").className = found.length ? "bad" : "ok";
+  $("now").textContent = hash; $("stamped").textContent = JSON.parse(current.payload_json).record_hash;
+  $("root").textContent = current.mmr_root; $("held").textContent = HELD;
+  $("now").className = found.includes("debrief") ? "bad" : ""; $("root").className = found.includes("root") ? "bad" : "";
+  $("forge").disabled = !changed || forged; $("restore").disabled = !changed && !forged;
+}
+
+function field(el, holder, key, original, label) {
+  el.textContent = holder[key]; el.contentEditable = "true"; el.spellcheck = false;
+  el.setAttribute("role", "textbox"); el.setAttribute("aria-label", label);
+  el.classList.toggle("edited", holder[key] !== original);
+  el.oninput = () => {
+    holder[key] = el.textContent.replace(/\u00a0/g, " "); receipt = RECEIPT;
+    el.classList.toggle("edited", holder[key] !== original); check();
+  };
+  el.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); el.blur(); } };
+  el.onpaste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain").replace(/\s+/g, " ")); };
+}
+
+function draw() {
+  const was = JSON.parse(ORIGINAL);
+  field($("site"), doc, "site", was.site, "Site"); field($("shift"), doc, "shift", was.shift, "Shift"); field($("summary"), doc, "summary", was.summary, "Summary");
+  $("events").replaceChildren(...doc.events.map((event, i) => {
+    const row = document.createElement("div"); row.className = "event";
+    for (const [key, cls] of [["time", "time"], ["source", "src"], ["text", "txt"]]) {
+      const cell = document.createElement("div"); cell.className = cls;
+      field(cell, event, key, was.events[i][key], `Event ${i + 1} ${key}`); row.append(cell);
+    }
+    return row;
+  }));
+  check();
+}
+
+$("tidy").onclick = () => {
+  doc = JSON.parse(ORIGINAL); receipt = RECEIPT;
+  doc.events[3].time = "02:16"; doc.summary = doc.summary.replace("19 minutes", "2 minutes"); draw();
+};
+$("forge").onclick = async () => { receipt = await forge(JSON.stringify(doc)); check(); };
+$("restore").onclick = () => { doc = JSON.parse(ORIGINAL); receipt = RECEIPT; draw(); };
+if (globalThis.crypto?.subtle) draw();
+else $("verdict").innerHTML = "<b>Can't check here</b><p>This browser blocks the check on this page. Open it over https, or use the Python script below.</p>";
+</script>
+</body>
+</html>
