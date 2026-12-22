@@ -1,5 +1,6 @@
-import { useState } from "react";
-import type { AssentChainResponse, AssentReceipt } from "../lib/etch";
+import { useEffect, useState } from "react";
+import { fetchProof, type AssentChainResponse, type AssentReceipt } from "../lib/etch";
+import { checkSigners, type SignerCheck } from "../lib/signerCheck";
 
 interface Props {
   chain: AssentChainResponse;
@@ -13,6 +14,19 @@ interface Props {
  */
 export default function VerifyChain({ chain, uploadedHash }: Props) {
   const [showDetails, setShowDetails] = useState(false);
+  const [signerCheck, setSignerCheck] = useState<SignerCheck | "checking" | "failed" | null>("checking");
+  useEffect(() => {
+    let cancelled = false;
+    setSignerCheck("checking");
+    checkSigners(chain, fetchProof)
+      .catch(() => "failed" as const)
+      .then((result) => {
+        if (!cancelled) setSignerCheck(result);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [chain]);
   const signedEvent = chain.events.find(
     (e) => e.event_type === "signed" || e.event_type === "countersigned",
   );
@@ -22,7 +36,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
     ? chain.events.some((e) => e.document_hash === uploadedHash)
     : null;
 
-  const status = !chain.chain_intact
+  const status = !chain.chain_intact || signerCheck === "mismatch"
     ? "tampered"
     : hashMatch === false
       ? "not-found"
@@ -57,6 +71,9 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
                 {formatDate(signedEvent.server_timestamp)}
               </span>
             </div>
+            {signerCheck && signerCheck !== "mismatch" && (
+              <p className="text-sm text-text-dim mt-3">{SIGNER_CHECK_TEXT[signerCheck]}</p>
+            )}
           </section>
         ) : (
           <section className="text-sm text-text-dim">
@@ -106,6 +123,15 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
   );
 }
 
+const SIGNER_CHECK_TEXT: Record<Exclude<SignerCheck, "mismatch"> | "checking" | "failed", string> = {
+  checking: "Checking the signer details against the chain…",
+  "on-chain":
+    "Your browser checked these signer details against the chain. They haven't changed since signing. The name and email were typed by the signer.",
+  "not-covered":
+    "This was signed before signer details were locked to the chain. The document is covered; the name and email are not.",
+  failed: "Couldn't check the signer details against the chain. Reload to try again.",
+};
+
 function StatusBanner({
   status,
 }: {
@@ -150,8 +176,8 @@ function StatusBanner({
         <div>
           <div className="text-lg font-semibold">Chain tampering detected</div>
           <div className="text-sm opacity-90">
-            Parent-hash linkage does not match. Contact the signer before
-            trusting this document.
+            These details don't match what was recorded when the document was
+            signed. Contact the signer before trusting it.
           </div>
         </div>
       </div>

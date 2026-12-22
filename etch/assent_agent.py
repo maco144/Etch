@@ -505,7 +505,9 @@ async def signature_status(
 # Fetch — download, decrypt, and check the signed copy against the chain
 # ---------------------------------------------------------------------------
 
-SIGNER_IDENTITY_NOTE = "Signer name and email are typed by the signer, not verified by Etch."
+SIGNER_IDENTITY_NOTE = (
+    "Signer name and email are typed by the signer, not verified by Etch. signer_on_chain true means they are what "
+    "was entered at signing and have not changed since; false means the record predates that commitment.")
 
 
 def check_proof(proof: dict[str, Any], expected_root: str, document_hash: str, document_id: str) -> dict[str, Any]:
@@ -537,6 +539,37 @@ def check_proof(proof: dict[str, Any], expected_root: str, document_hash: str, d
         "verified": all(checks.values()),
         **checks,
     }
+
+
+# Receipt fields a committed event must agree with. client_timestamp is `timestamp` in the event itself.
+_EVENT_FIELDS = ("document_id", "event_type", "event_index", "document_hash", "parent_hash", "signer", "location")
+
+
+def check_event(proof: dict[str, Any], receipt: dict[str, Any]) -> bool | None:
+    """Does the chain commit to this event, signer included, as the receipt shows it?
+
+    True or False once the proof commits to an event. None if it commits only to the PDF, as records did
+    before ``event_sha256``; then the signer shown rests on Etch's word. Call after ``check_proof`` passes,
+    which is what makes ``payload_json`` trustworthy.
+    """
+    commitment = json.loads(proof["payload_json"]).get("event_sha256")
+    if commitment is None:
+        return None
+    event_json = proof.get("event_json")
+    if event_json is None or hashlib.sha256(event_json.encode()).hexdigest() != commitment:
+        return False
+    event = json.loads(event_json)
+    return all(event.get(k) == receipt.get(k) for k in _EVENT_FIELDS)
+
+
+async def _get_proof(client: httpx.AsyncClient, api_url: str, event: dict[str, Any], document_id: str) -> tuple[
+        dict[str, Any], dict[str, Any]]:
+    """An event's raw proof and the result of checking it locally."""
+    res = await client.get(f"{api_url}/v1/assent/records/{event['id']}/proof")
+    if res.status_code != 200:
+        raise _api_error(res, "proof lookup")
+    raw = res.json()
+    return raw, check_proof(raw, event["mmr_root"], event["document_hash"], document_id)
 
 
 async def fetch_signed(
@@ -573,10 +606,19 @@ async def fetch_signed(
                 f"{status['finalized_hash']} on the chain. Do not rely on it.")
 
         finalized = next(e for e in chain["events"] if e["id"] == status["finalized_record_id"])
-        res = await client.get(f"{api_url}/v1/assent/records/{finalized['id']}/proof")
-        if res.status_code != 200:
-            raise _api_error(res, "proof lookup")
-        proof = check_proof(res.json(), finalized["mmr_root"], got, document_id)
+        raw, proof = await _get_proof(client, api_url, finalized, document_id)
+        if proof["verified"] and check_event(raw, finalized) is False:
+            raise AssentError("the finalized event Etch returned is not the one on the chain. Do not rely on it.")
+
+        by_id = {e["id"]: e for e in chain["events"]}
+        for signature in status["signatures"]:
+            event = by_id[signature["record_id"]]
+            raw, checked = await _get_proof(client, api_url, event, document_id)
+            on_chain = check_event(raw, event) if checked["verified"] else False
+            if on_chain is False:
+                raise AssentError(f"the signer details Etch returned for {event['id']} do not match the chain. "
+                                  "Do not rely on this signature.")
+            signature["signer_on_chain"] = bool(on_chain)
     finally:
         if owns:
             await client.aclose()

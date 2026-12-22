@@ -21,6 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent proofs now cover who signed.** The chain committed to the PDF's hash but not to the signer,
+  event type or position, so whoever ran the database could change a name and every proof still passed.
+  Each event's payload now carries `event_sha256`, and proofs return its preimage as `event_json`
+  (without the signer's user agent, which stays unpublished). `chain_intact` turns false if a stored
+  event was edited, `fetch_signed` refuses a signer that doesn't match and reports `signer_on_chain`,
+  and the Verify page checks it in the browser. Older records are unchanged and are reported as not
+  covered.
 - **Assent finds signature lines on two more kinds of flat form.** A lone `X` before or over a
   line is now read as a sign-here mark: the caption under the line names the field ("Parent/Caretaker
   Signature" → signature, "Date" → date), where before the `X` itself became the label and the line

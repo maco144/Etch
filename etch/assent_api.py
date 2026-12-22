@@ -36,7 +36,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
-from .chain import RECORD_COMMIT_VERIFICATION_STEPS
+from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_payload_binding
 from .chain_manager import get_chain_manager
 from .db import get_session
 from .models import Namespace, RecordEntry, generate_record_id
@@ -222,6 +222,9 @@ class AssentInclusionProof(BaseModel):
     payload_hash: str
     payload_json: str | None = Field(
         None, description="Exact preimage of payload_hash; names record_hash. Null only for records not yet backfilled.")
+    event_json: str | None = Field(
+        None, description="Exact preimage of payload_json's event_sha256: signer, event type, position. Null for records "
+                          "written before events were committed to the chain.")
     timestamp: float
     algorithm: str = "sha256"
     verification_steps: list[str]
@@ -230,6 +233,37 @@ class AssentInclusionProof(BaseModel):
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+ASSENT_VERIFICATION_STEPS = [
+    *RECORD_COMMIT_VERIFICATION_STEPS,
+    ("JSON.parse(payload_json).event_sha256 == SHA256(event_json)  -- event_json exactly as returned; it names the "
+     "signer, event type and position. Records written before this was added have neither field"),
+]
+
+
+def _committed_event(event: dict[str, Any]) -> str:
+    """The text ``event_sha256`` commits to: the whole event except ``client_metadata``.
+
+    Proofs publish this text, and client_metadata holds the signer's user agent, which no endpoint returns."""
+    return canonical_payload({k: v for k, v in event.items() if k != "client_metadata"})
+
+
+def _stored_event(record: RecordEntry) -> dict[str, Any]:
+    meta = json.loads(record.metadata_json) if record.metadata_json else {}
+    return meta.get("event", {}) if isinstance(meta, dict) else {}
+
+
+def _event_matches_chain(record: RecordEntry) -> bool:
+    """False if the stored event is not the one the chain committed to. Older records commit to no event."""
+    if record.payload_json is None:
+        return True  # nothing stored to compare with; the proof says so by returning no payload_json
+    payload = verify_payload_binding(record.payload_json, record.payload_hash)
+    if payload is None:
+        return False
+    if "event_sha256" not in payload:
+        return True
+    return hashlib.sha256(_committed_event(_stored_event(record)).encode()).hexdigest() == payload["event_sha256"]
+
 
 def _validate_hex(value: str, field: str) -> None:
     if len(value) != 64:
@@ -241,8 +275,7 @@ def _validate_hex(value: str, field: str) -> None:
 
 
 def _event_to_receipt(record: RecordEntry) -> AssentReceipt:
-    meta = json.loads(record.metadata_json) if record.metadata_json else {}
-    event = meta.get("event", {}) if isinstance(meta, dict) else {}
+    event = _stored_event(record)
     return AssentReceipt(
         id=record.record_id,
         document_id=event.get("document_id", record.external_id or ""),
@@ -349,11 +382,14 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
         logger.warning(f"[Etch] assent count check failed: {exc}")
         raise HTTPException(status_code=503, detail="Database unavailable")
 
+    stored_event = event.model_dump(exclude_none=True)
     payload = {
         "record_hash": event.document_hash,
         "record_type": "assent.event",
         "external_id": event.document_id,
         "namespace": ASSENT_NAMESPACE_ID,
+        # Without this the leaf covers the PDF but not who signed it: the signer lives only in metadata_json.
+        "event_sha256": hashlib.sha256(_committed_event(stored_event).encode()).hexdigest(),
         "registered_at": time.time(),
     }
     if event.scan_commitment is not None:
@@ -369,7 +405,7 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
     )
 
     rec_id = generate_record_id()
-    metadata = {"event": event.model_dump(exclude_none=True), "ip_hash": _hash_ip(ip)}
+    metadata = {"event": stored_event, "ip_hash": _hash_ip(ip)}
 
     try:
         async with get_session() as session:
@@ -445,8 +481,9 @@ async def get_document_chain(document_id: str) -> AssentChainResponse:
 
     receipts = [_event_to_receipt(r) for r in rows]
 
-    # Chain integrity: parent_hash[N] must equal document_hash[N-1]
-    chain_intact = True
+    # Chain integrity: every stored event is the one its leaf committed to, and
+    # parent_hash[N] equals document_hash[N-1]
+    chain_intact = all(_event_matches_chain(r) for r in rows)
     for i, receipt in enumerate(receipts):
         if receipt.event_index != i:
             chain_intact = False
@@ -535,7 +572,9 @@ async def get_assent_proof(record_id: str) -> AssentInclusionProof:
         payload_hash=record.payload_hash,
         timestamp=ts,
         payload_json=record.payload_json,
-        verification_steps=RECORD_COMMIT_VERIFICATION_STEPS,
+        event_json=(_committed_event(_stored_event(record))
+                    if record.payload_json and "event_sha256" in json.loads(record.payload_json) else None),
+        verification_steps=ASSENT_VERIFICATION_STEPS,
     )
 
 

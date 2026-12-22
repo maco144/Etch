@@ -470,6 +470,54 @@ class TestPublicProof:
         assert payload["record_hash"] == _event()["document_hash"]
         assert payload["external_id"] == _event()["document_id"]
 
+    async def test_proof_commits_to_the_signer_but_not_the_user_agent(self, http: httpx.AsyncClient):
+        signer = {"method": "drawn", "name": "Zoë Ruiz", "email": "zoe@example.com"}
+        await http.post("/v1/assent/stamp", json=_event())
+        rec = (await http.post("/v1/assent/stamp", json=_event(
+            event_type="signed", event_index=1, parent_hash=_event()["document_hash"], signer=signer,
+            location={"page": 1, "x": 72.1, "y": 600, "width": 245.333333333, "height": 36},
+            client_metadata={"user_agent": "SecretBrowser/1.0"}))).json()
+
+        res = await http.get(f"/v1/assent/records/{rec['id']}/proof")
+        proof = res.json()
+        assert json.loads(proof["payload_json"])["event_sha256"] == _sha(proof["event_json"])
+        event = json.loads(proof["event_json"])
+        assert (event["signer"], event["event_type"], event["event_index"]) == (signer, "signed", 1)
+        assert "SecretBrowser" not in res.text
+        chain = await http.get("/v1/assent/chain/doc_abc123")
+        assert chain.json()["chain_intact"] is True
+        assert "SecretBrowser" not in chain.text
+
+    async def test_a_signer_edited_in_the_database_breaks_the_chain(self, http: httpx.AsyncClient):
+        from sqlalchemy import select
+
+        from etch.db import get_session
+        from etch.models import RecordEntry
+        rec = (await http.post("/v1/assent/stamp", json=_event(
+            event_type="signed", signer={"method": "drawn", "name": "Dana"}))).json()
+        async with get_session() as session:
+            row = (await session.execute(select(RecordEntry).where(RecordEntry.record_id == rec["id"]))).scalar_one()
+            row.metadata_json = row.metadata_json.replace("Dana", "Mallory")
+        assert (await http.get("/v1/assent/chain/doc_abc123")).json()["chain_intact"] is False
+        proof = (await http.get(f"/v1/assent/records/{rec['id']}/proof")).json()
+        assert json.loads(proof["payload_json"])["event_sha256"] != _sha(proof["event_json"])
+
+    async def test_records_from_before_events_were_committed_still_read(self, http: httpx.AsyncClient):
+        from sqlalchemy import select
+
+        from etch.chain import canonical_payload
+        from etch.db import get_session
+        from etch.models import RecordEntry
+        rec = (await http.post("/v1/assent/stamp", json=_event())).json()
+        async with get_session() as session:
+            row = (await session.execute(select(RecordEntry).where(RecordEntry.record_id == rec["id"]))).scalar_one()
+            old = json.loads(row.payload_json)
+            del old["event_sha256"]
+            row.payload_json = canonical_payload(old)
+            row.payload_hash = _sha(row.payload_json)
+        assert (await http.get("/v1/assent/chain/doc_abc123")).json()["chain_intact"] is True
+        assert (await http.get(f"/v1/assent/records/{rec['id']}/proof")).json()["event_json"] is None
+
     async def test_unknown_record_proof_404(self, http: httpx.AsyncClient):
         res = await http.get("/v1/assent/records/rec_nope/proof")
         assert res.status_code == 404

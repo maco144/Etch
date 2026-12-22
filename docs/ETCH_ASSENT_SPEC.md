@@ -153,7 +153,8 @@ The V2 flow with an agent in the sender's seat. `pip install "etch-provenance[mc
    plus whether the copy the signer opened matches what was sent.
 3. `fetch_signed` downloads the returned ciphertext, decrypts it locally, and saves it only if its
    SHA-256 equals the `finalized` hash. It recomputes the inclusion proof, including the payload
-   binding, and reports `proof.verified`.
+   binding, and reports `proof.verified`. It also checks each signature's event against the chain and
+   refuses if the signer differs; `signer_on_chain` is false for records that predate `event_sha256`.
 
 The recipient side is unchanged: the signer gets the normal Sign page. The agent's `verify_url`
 uses the `rec_` id of the `uploaded` (or `finalized`) event. The Verify page also resolves bare
@@ -223,6 +224,15 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
 - `parent_hash` — `document_hash` of the previous event; `null` only for `created`
 - `signer` — present only for `signed` / `countersigned` events
 - `location` — present only for `field_added` / `signed` events
+- **What the chain commits to.** The leaf's payload carries `event_sha256`, the SHA-256 of the whole
+  event except `client_metadata`: signer, event type, position, location and client timestamp. The
+  proof returns that text as `event_json`. `client_metadata` holds the signer's user agent, so it is
+  left out and no endpoint returns it. Records written before this was added commit only to the PDF
+  hash and document id; their proofs return `event_json: null`
+- **What that does not prove.** The signer types their own name and email. The chain proves what was
+  entered and that it hasn't changed, not that it was true. A passkey signature can't be checked
+  either: the Sign page keeps the credential id and signature but not the public key,
+  `clientDataJSON` or `authenticatorData` needed to verify it
 - `timestamp` — client-provided; Etch server records its own `server_timestamp` independently (trust the later one)
 
 ### Chain invariants
@@ -240,6 +250,8 @@ Enforced server-side in `stamp_event`, not merely asserted:
   ceiling on an anonymous endpoint
 - Event payloads cap at 32 KB (`MAX_PAYLOAD_BYTES`)
 - Client IPs are stored only as a salted hash (`ETCH_ASSENT_IP_SALT`)
+- `chain_intact` also requires each stored event to match its `event_sha256`. The Verify page
+  recomputes this in the browser for every signature instead of relying on that flag
 - Any break in the chain means tampering or a client bug; the verify page flags this
 
 ---

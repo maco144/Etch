@@ -87,6 +87,9 @@ export interface AssentInclusionProof {
   mmr_root: string;
   prev_root: string;
   payload_hash: string;
+  payload_json: string | null;
+  /** The event the leaf commits to, signer included. Null on records that predate it. */
+  event_json?: string | null;
   timestamp: number;
   algorithm: "sha256";
   verification_steps: string[];

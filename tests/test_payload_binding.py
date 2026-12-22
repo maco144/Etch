@@ -74,6 +74,17 @@ async def _write_one_of_each(http) -> None:
         assert res.status_code == 200, res.text
 
 
+async def _as_before_event_commitment(db) -> None:
+    """Give Assent rows the payload they had when payload_json wasn't stored: no event_sha256."""
+    async with db.begin() as conn:
+        for rec_id, text in (await conn.execute(select(RecordEntry.record_id, RecordEntry.payload_json))).all():
+            payload = json.loads(text)
+            payload.pop("event_sha256", None)
+            text = canonical_payload(payload)
+            await conn.execute(update(RecordEntry).where(RecordEntry.record_id == rec_id).values(
+                payload_json=text, payload_hash=hashlib.sha256(text.encode()).hexdigest()))
+
+
 class TestStoredAtWriteTime:
     def test_chain_entry_carries_the_hashed_string(self):
         entry = AuditChain().append("record_commit", {"record_hash": "ab" * 32, "registered_at": time.time()})
@@ -99,6 +110,7 @@ class TestStoredAtWriteTime:
 class TestBackfill:
     async def test_recovers_every_router_byte_for_byte(self, http, db):
         await _write_one_of_each(http)
+        await _as_before_event_commitment(db)
         original = await _all_payloads(db)
         async with db.begin() as conn:
             await conn.execute(update(RecordEntry).values(payload_json=None))

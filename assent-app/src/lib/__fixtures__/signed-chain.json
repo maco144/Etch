@@ -1,0 +1,79 @@
+{
+  "chain": {
+    "object": "assent.chain",
+    "document_id": "doc_fixture",
+    "namespace": "assent/public",
+    "events": [
+      {
+        "id": "rec_1ZsffbEfhbtu",
+        "object": "assent.receipt",
+        "document_id": "doc_fixture",
+        "event_type": "created",
+        "event_index": 0,
+        "document_hash": "abababababababababababababababababababababababababababababababab",
+        "parent_hash": null,
+        "leaf_hash": "d40176fec8d2584ecdb181faa56058216a9678d59f546bd45686942b747948cc",
+        "mmr_root": "6f01e1a5d99424e19c48df4e39e0570fb6999679055a5cdc266cf8f26098a9a7",
+        "chain_position": 0,
+        "namespace": "assent/public",
+        "server_timestamp": 1797942680.489384,
+        "client_timestamp": "2026-12-22T12:00:00.000Z",
+        "verification_url": "/verify/rec_1ZsffbEfhbtu",
+        "signer": null,
+        "location": null,
+        "scan_commitment": null
+      },
+      {
+        "id": "rec_fnhhi1xKKyt8",
+        "object": "assent.receipt",
+        "document_id": "doc_fixture",
+        "event_type": "signed",
+        "event_index": 1,
+        "document_hash": "abababababababababababababababababababababababababababababababab",
+        "parent_hash": "abababababababababababababababababababababababababababababababab",
+        "leaf_hash": "7798c40dbf5d738041076b62e19cfdc3c6dcb3fab699667641094e9d986e434a",
+        "mmr_root": "6119f5f50b93850e0c0b2ca33a97b3f4003b421456c5dae26d91b5d01e9eacc1",
+        "chain_position": 1,
+        "namespace": "assent/public",
+        "server_timestamp": 1797942680.5002847,
+        "client_timestamp": "2026-12-22T12:00:00.000Z",
+        "verification_url": "/verify/rec_fnhhi1xKKyt8",
+        "signer": {
+          "method": "drawn",
+          "name": "Zoë Ruiz",
+          "email": "zoe@example.com"
+        },
+        "location": {
+          "page": 1,
+          "x": 72.1,
+          "y": 600.0,
+          "width": 245.333333333,
+          "height": 1e-07
+        },
+        "scan_commitment": null
+      }
+    ],
+    "event_count": 2,
+    "chain_intact": true
+  },
+  "proof": {
+    "object": "inclusion_proof",
+    "record_id": "rec_fnhhi1xKKyt8",
+    "leaf_index": 1,
+    "leaf_hash": "7798c40dbf5d738041076b62e19cfdc3c6dcb3fab699667641094e9d986e434a",
+    "mmr_root": "6119f5f50b93850e0c0b2ca33a97b3f4003b421456c5dae26d91b5d01e9eacc1",
+    "prev_root": "6f01e1a5d99424e19c48df4e39e0570fb6999679055a5cdc266cf8f26098a9a7",
+    "payload_hash": "1c5276048e1789859554400e0455e466297be4403471861d9b56623da607d645",
+    "payload_json": "{\"event_sha256\": \"2eee9950f8dbe04cf3328d7ae091d0647d5bf6e55869c09a870ee04fa96c72f9\", \"external_id\": \"doc_fixture\", \"namespace\": \"assent_public\", \"record_hash\": \"abababababababababababababababababababababababababababababababab\", \"record_type\": \"assent.event\", \"registered_at\": 1797942680.5002728}",
+    "event_json": "{\"document_hash\": \"abababababababababababababababababababababababababababababababab\", \"document_id\": \"doc_fixture\", \"event_index\": 1, \"event_type\": \"signed\", \"kind\": \"assent.event\", \"location\": {\"height\": 1e-07, \"page\": 1, \"width\": 245.333333333, \"x\": 72.1, \"y\": 600.0}, \"parent_hash\": \"abababababababababababababababababababababababababababababababab\", \"schema_version\": 1, \"signer\": {\"email\": \"zoe@example.com\", \"method\": \"drawn\", \"name\": \"Zo\\u00eb Ruiz\"}, \"timestamp\": \"2026-12-22T12:00:00.000Z\"}",
+    "timestamp": 1797942680.5002847,
+    "algorithm": "sha256",
+    "verification_steps": [
+      "payload_hash = SHA256(payload_json)  -- payload_json exactly as returned, byte for byte",
+      "JSON.parse(payload_json).record_hash == SHA256 of your content",
+      "leaf_hash = SHA256(prev_root + ':' + 'record_commit' + ':' + payload_hash + ':' + timestamp)",
+      "mmr_root = SHA256(prev_root + ':' + leaf_hash)",
+      "JSON.parse(payload_json).event_sha256 == SHA256(event_json)  -- event_json exactly as returned; it names the signer, event type and position. Records written before this was added have neither field"
+    ]
+  }
+}

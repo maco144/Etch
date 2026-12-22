@@ -182,6 +182,7 @@ read-only and registers nothing.
 - `InclusionProof` — Offline-verifiable proof (no server trust needed)
 - `verify_inclusion_proof()` — Standalone verification
 - `canonical_payload()` — The exact serialization `payload_hash` is taken over; never change it
+- Assent payloads also carry `event_sha256` (signer, event type, position); see `assent_api._committed_event()`
 - `verify_payload_binding()` — `payload_json` → decoded payload if it hashes to `payload_hash`, else None
 - `RECORD_COMMIT_VERIFICATION_STEPS` — The 4 steps returned with every record_commit proof
 - `get_chain()` / `log_event()` — Global singleton + convenience API

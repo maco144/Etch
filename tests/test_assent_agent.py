@@ -338,6 +338,30 @@ class TestFetchSigned:
         assert out["proof"]["payload_names_this_document"]
         assert "not verified" in out["signer_identity"]
 
+    async def test_signer_is_checked_against_the_chain(self, http):
+        client, _ = http
+        req = await _send(client, text="x")
+        await _recipient(client, req)
+        out = await _fetch(client, req.document_id)
+        assert [s["signer_on_chain"] for s in out["signatures"]] == [True]
+
+    async def test_a_server_that_lies_about_the_signer_is_refused(self, http, tmp_path, monkeypatch):
+        """Etch itself changes the name everywhere it answers, and still says chain_intact."""
+        client, _ = http
+        req = await _send(client, text="x")
+        await _recipient(client, req)
+        real = agent._get_chain
+
+        async def lying(*args):
+            chain = await real(*args)
+            next(e for e in chain["events"] if e["event_type"] == "signed")["signer"]["name"] = "Mallory"
+            return chain
+
+        monkeypatch.setattr(agent, "_get_chain", lying)
+        with pytest.raises(agent.AssentError, match="signer details"):
+            await _fetch(client, req.document_id)
+        assert not (tmp_path / "agent" / "signed").exists()
+
     async def test_custom_path_and_idempotent(self, http, tmp_path):
         client, _ = http
         req = await _send(client, text="x")
@@ -431,6 +455,19 @@ class TestProofCheck:
         proof, root = self._proof()
         result = agent.check_proof(mutate(proof), root, "ab" * 32, "doc_x")
         assert not result[failing] and not result["verified"]
+
+    def test_event_check(self):
+        receipt = {"document_id": "doc_x", "event_type": "signed", "event_index": 3, "document_hash": "ab" * 32,
+                   "parent_hash": "ab" * 32, "signer": {"method": "drawn", "name": "Dana"}, "location": None}
+        text = json.dumps({k: v for k, v in receipt.items() if v is not None}, sort_keys=True)
+        proof = {"payload_json": json.dumps({"event_sha256": hashlib.sha256(text.encode()).hexdigest()}),
+                 "event_json": text}
+        assert agent.check_event(proof, receipt) is True
+        assert agent.check_event(proof, {**receipt, "signer": {"method": "drawn", "name": "Mallory"}}) is False
+        assert agent.check_event(proof, {**receipt, "event_type": "field_added"}) is False
+        assert agent.check_event({**proof, "event_json": text.replace("Dana", "Mallory")}, receipt) is False
+        assert agent.check_event({**proof, "event_json": None}, receipt) is False  # withheld is not "old"
+        assert agent.check_event({"payload_json": "{}"}, receipt) is None
 
     def test_proof_about_another_document_fails(self):
         proof, root = self._proof()
