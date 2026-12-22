@@ -174,12 +174,21 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 
 Product + protocol spec: [`docs/ETCH_ASSENT_SPEC.md`](docs/ETCH_ASSENT_SPEC.md). Frontend lives in [`assent-app/`](assent-app/) and builds to `site/assent/`.
 
-**Assent MCP server: an agent asks a human to sign.** Three tools. `request_signature` takes plain text, which it renders to a one-page sign-off PDF, or a path to an existing PDF. It encrypts the document on the agent's machine, uploads only the ciphertext, stamps the plaintext hash as event 0, and returns a `sign_url` that opens in the normal Assent Sign page. The agent delivers the link itself. The key exists only in that URL and in a 0600 file under `~/.etch/assent/requests/`. `signature_status` reads the public chain and reports one of sent, opened, signing, or finalized. It also flags a signer who was shown different bytes from what was sent. `fetch_signed` downloads the signed copy, decrypts it locally, saves it only if its SHA-256 equals the chain's `finalized` hash, recomputes the inclusion proof, and refuses if the signer Etch reports is not the one on the chain.
+**Assent MCP server: an agent asks a human to sign.** `request_signature` takes plain text, which it renders to a one-page sign-off PDF, or a path to an existing PDF. It encrypts the document on the agent's machine, uploads only the ciphertext, stamps the plaintext hash as event 0, and returns a `sign_url` that opens in the normal Assent Sign page. The agent delivers the link itself. The key exists only in that URL and in a 0600 file under `~/.etch/assent/requests/`. `signature_status` reads the public chain and reports one of sent, opened, signing, or finalized. It also flags a signer who was shown different bytes from what was sent. `fetch_signed` downloads the signed copy, decrypts it locally, saves it only if its SHA-256 equals the chain's `finalized` hash, recomputes the inclusion proof, and refuses if the signer Etch reports is not the one on the chain.
 
 ```bash
 pip install "etch-provenance[mcp]"
 claude mcp add etch-assent -- etch-assent-mcp
 ```
+
+**When it matters who approves,** register their passkey once. They open the link, make a passkey, and read you the code on their screen:
+
+```bash
+etch-approvers invite "Dana Ruiz" dana@example.com --org "Acme Glass"
+etch-approvers confirm <invite id> <code>
+```
+
+Then pass `approver="dana@example.com"` to `request_signature`. `fetch_signed` refuses the document unless Dana's passkey signed it. The list lives in `approvers.json` under `ETCH_ASSENT_HOME`; keep it where the agents being approved can't write.
 
 Set `ETCH_ASSENT_BASE_URL` (default `https://assent.to`) to change the link host, or `ETCH_ASSENT_API_URL` to send API calls somewhere else, such as a local server. Request keys and signed PDFs live under `ETCH_ASSENT_HOME` (default `~/.etch/assent`), so `fetch_signed` only works on the machine that sent the request.
 

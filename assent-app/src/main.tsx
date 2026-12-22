@@ -2,6 +2,7 @@ import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import App from "./App";
+import Enroll from "./routes/Enroll";
 import Home from "./routes/Home";
 import Send from "./routes/Send";
 import Verify from "./routes/Verify";
@@ -54,6 +55,7 @@ createRoot(root).render(
           <Route path="/sign" element={<SignRoute />} />
           <Route path="/sign/:documentId" element={<SignRoute />} />
           <Route path="/scan" element={<ScanRoute />} />
+          <Route path="/enroll/:enrollmentId" element={<Enroll />} />
           {/* Shared */}
           <Route path="/verify" element={<Verify />} />
           <Route path="/verify/:recordOrDocId" element={<Verify />} />

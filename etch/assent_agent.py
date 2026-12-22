@@ -30,11 +30,13 @@ from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .approvers import Approver, ApproverError, assent_home, get_approver, signed_by
 from .passkey import PasskeyError, verify_passkey
 
 DEFAULT_BASE_URL = "https://assent.to"
@@ -44,6 +46,10 @@ MAX_PLAINTEXT_BYTES = 10 * 1024 * 1024  # matches Send.tsx; the server allows 15
 
 class AssentError(Exception):
     """A request the agent can act on: bad input, rate limit, server refusal."""
+
+
+class NotApproved(AssentError):
+    """The document came back, but not signed by the approver it was sent to. Final: don't retry."""
 
 
 # ---------------------------------------------------------------------------
@@ -73,9 +79,15 @@ def decrypt(blob: bytes, key: bytes) -> bytes:
         raise AssentError("ciphertext does not decrypt with this key (wrong key, or the blob was altered)") from None
 
 
-def build_sign_link(base_url: str, document_id: str, key_b64: str, write_token: str) -> str:
+def build_sign_link(base_url: str, document_id: str, key_b64: str, write_token: str, *,
+                    page: str = "sign", approver: Approver | None = None) -> str:
     # Same shape as crypto.ts:buildSignLink. base64url and the server's token are both URL-safe.
-    return f"{base_url.rstrip('/')}/sign/{document_id}#key={key_b64}&wt={write_token}"
+    link = f"{base_url.rstrip('/')}/{page}/{document_id}#key={key_b64}&wt={write_token}"
+    if approver:
+        # Tells the Sign page which passkey to ask for. A convenience, not a control: fetch_signed decides.
+        hint = {k: getattr(approver, k) for k in ("name", "email", "credential_id", "public_key")}
+        link += "&approver=" + b64url(json.dumps(hint, separators=(",", ":")).encode())
+    return link
 
 
 # ---------------------------------------------------------------------------
@@ -241,10 +253,6 @@ def text_to_pdf(
 # Local request store
 # ---------------------------------------------------------------------------
 
-def assent_home() -> Path:
-    return Path(os.environ.get("ETCH_ASSENT_HOME", Path.home() / ".etch" / "assent"))
-
-
 @dataclass
 class SignatureRequest:
     document_id: str
@@ -259,6 +267,9 @@ class SignatureRequest:
     # Secrets. Also inside sign_url; stored separately so later tools don't parse URLs.
     key: str
     write_token: str
+    # Set when only one registered approver's passkey will do.
+    approver_email: str | None = None
+    approver_key_sha256: str | None = None
 
     def public(self) -> dict[str, Any]:
         """What a tool returns. sign_url is included — the agent must deliver it — the raw key is not."""
@@ -313,6 +324,7 @@ async def request_signature(
     text: str | None = None,
     signer: str | None = None,
     requested_by: str | None = None,
+    approver: str | None = None,
     base_url: str | None = None,
     api_url: str | None = None,
     client: httpx.AsyncClient | None = None,
@@ -320,8 +332,18 @@ async def request_signature(
     """Encrypt a document, park the ciphertext on Etch, bind its hash to the chain, mint a sign link.
 
     Give either ``pdf`` (bytes) or ``title`` + ``text`` (rendered to a one-page sign-off PDF).
+    ``approver`` is a registered approver's email: ``fetch_signed`` then accepts only their passkey.
     """
     base_url, api_url = _urls(base_url, api_url)
+    required = None
+    if approver is not None:
+        try:
+            required = get_approver(approver)
+        except ApproverError as exc:
+            raise AssentError(str(exc)) from exc
+        if urlsplit(base_url).hostname != required.host:
+            raise AssentError(f"{required.name}'s passkey was registered on {required.host} and won't work on {base_url}")
+        signer = required.name
     created = datetime.now(UTC)
 
     if pdf is not None and text is not None:
@@ -375,7 +397,7 @@ async def request_signature(
     key_b64 = b64url(key)
     req = SignatureRequest(
         document_id=document_id,
-        sign_url=build_sign_link(base_url, document_id, key_b64, write_token),
+        sign_url=build_sign_link(base_url, document_id, key_b64, write_token, approver=required),
         # The Verify page resolves rec_… and doc_… ids only; server-issued document ids have no prefix, so
         # link the `uploaded` record, which resolves to the whole document chain.
         verify_url=f"{base_url}/verify/{receipt['id']}",
@@ -387,6 +409,8 @@ async def request_signature(
         base_url=base_url,
         key=key_b64,
         write_token=write_token,
+        approver_email=required.email if required else None,
+        approver_key_sha256=required.key_sha256 if required else None,
     )
     save_request(req)
     return req
@@ -409,7 +433,8 @@ def _signer_summary(signer: dict[str, Any] | None) -> dict[str, Any] | None:
     if not signer:
         return None
     # The passkey proof is kilobytes of base64 and means nothing to an agent; fetch_signed checks it and
-    # reports the result, and the credential id is enough to tell two passkeys apart. Name and email are typed by the signer.
+    # reports the result, and the credential id is enough to tell two passkeys apart. Name and email are
+    # typed by the signer.
     out = {k: signer[k] for k in ("method", "name", "email", "credential_id") if signer.get(k)}
     return out or None
 
@@ -578,6 +603,26 @@ def _passkey_summary(event: dict[str, Any]) -> dict[str, Any] | None:
     return {"verified": True, **asdict(result)}
 
 
+def _approval(req: SignatureRequest, events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The signature by the approver this went to. None if it went to nobody in particular; raises if missing.
+
+    Compared with the hash of what we sent, not the finished PDF: anyone holding the link can produce that.
+    """
+    if not req.approver_email:
+        return None
+    try:
+        approver = get_approver(req.approver_email)
+    except ApproverError as exc:
+        raise NotApproved(str(exc)) from exc
+    if approver.key_sha256 != req.approver_key_sha256:
+        raise NotApproved(f"{approver.name} registered a new passkey after this was sent. Send it again.")
+    for event in events:
+        if event["event_type"] == "signed" and signed_by(approver, event, req.document_hash):
+            return {"name": approver.name, "email": approver.email, "organization": approver.organization,
+                    "key_sha256": approver.key_sha256, "record_id": event["id"]}
+    raise NotApproved(f"it came back without a signature from {approver.name}'s registered passkey")
+
+
 async def _get_proof(client: httpx.AsyncClient, api_url: str, event: dict[str, Any], document_id: str) -> tuple[
         dict[str, Any], dict[str, Any]]:
     """An event's raw proof and the result of checking it locally."""
@@ -636,6 +681,7 @@ async def fetch_signed(
                                   "Do not rely on this signature.")
             signature["signer_on_chain"] = bool(on_chain)
             signature["passkey"] = _passkey_summary(event)
+        approved_by = _approval(req, [by_id[s["record_id"]] for s in status["signatures"]])
     finally:
         if owns:
             await client.aclose()
@@ -658,6 +704,7 @@ async def fetch_signed(
         "sent_at": status["sent_at"],
         "signed_at": status["signed_at"],
         "signatures": status["signatures"],
+        "approved_by": approved_by,
         "chain_intact": status["chain_intact"],
         "proof": proof,
         "signer_identity": SIGNER_IDENTITY_NOTE,

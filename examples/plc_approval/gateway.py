@@ -7,6 +7,9 @@
                           ├── write the PLC, read it back
                           └── commit "written" to Etch
 
+Once an approver is registered, only their passkey approves: a signature under any name by anyone else
+who has the link comes back as a refusal.
+
 Every record is signed (ed25519), hashed, and committed to one Etch namespace. The full text stays here;
 Etch gets the hash. The first record carries both public keys, so whoever holds a later chain root
 has pinned the keys too. ``verify.py`` checks the exported evidence without this code or a server.
@@ -26,8 +29,9 @@ from typing import Any
 
 import httpx
 
-from etch import assent_agent
-from etch.assent_agent import AssentError
+from etch import assent_agent, enroll
+from etch.approvers import Approver
+from etch.assent_agent import AssentError, NotApproved
 from etch.dooh.keys import KeyPair
 
 from . import plc
@@ -58,6 +62,7 @@ class Change:
     note: str | None = None
     signed_pdf: bytes | None = None
     assent_proof: dict[str, Any] | None = None
+    approver_passkey: dict[str, Any] | None = None  # what the registered approver's device signed
 
 
 @dataclass
@@ -73,6 +78,8 @@ class Gateway:
     records: list[dict[str, Any]] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
     known_setpoint: float = 0.0
+    approver: Approver | None = None
+    invite: dict[str, Any] | None = None  # {enrollment_id, url, name, email, used}
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)  # one PLC decision at a time
 
     # --- evidence --------------------------------------------------------
@@ -112,7 +119,8 @@ class Gateway:
             "records": [dict(r) for r in self.records],
             "approvals": {
                 c.id: {"document_id": c.request.document_id, "sent_pdf": b64(c.sent_pdf),
-                       "signed_pdf": b64(c.signed_pdf), "assent_proof": c.assent_proof}
+                       "signed_pdf": b64(c.signed_pdf), "assent_proof": c.assent_proof,
+                       "approver_passkey": c.approver_passkey}
                 for c in self.changes if c.request and c.signed_pdf
             },
         }
@@ -123,6 +131,33 @@ class Gateway:
             "setpoint": self.known_setpoint, "unit": "F", "limits": list(LIMITS_F),
             "keys": {"agent": {"id": self.agent_key.key_id, "public": self.agent_key.public_b64},
                      "gateway": {"id": self.gateway_key.key_id, "public": self.gateway_key.public_b64}}})
+
+    # --- who may approve ---------------------------------------------------
+
+    async def invite_approver(self, name: str, email: str) -> None:
+        async with self._lock:
+            if self.pending:
+                raise Refused("a change is waiting for a signature; settle it first")
+            made = await enroll.invite_approver(name, email, "The line 3 team", base_url=self.assent_base,
+                                                api_url=self.assent_api, client=self.assent)
+            self.invite = {**made, "name": name.strip(), "email": email.strip(), "used": False}
+
+    async def poll_invite(self) -> None:
+        invite = self.invite
+        if invite and not invite["used"]:
+            invite["used"] = await enroll.has_registered(
+                invite["enrollment_id"], api_url=self.assent_api, client=self.assent)
+
+    async def confirm_approver(self, code: str) -> None:
+        """From here on, only this person's passkey can approve a change."""
+        async with self._lock:
+            if self.pending or not self.invite:
+                raise Refused("there is no invite to confirm right now")
+            approver = await enroll.confirm_approver(
+                self.invite["enrollment_id"], code, api_url=self.assent_api, client=self.assent)
+            self.approver, self.invite = approver, None
+            await self._commit("approver_registered", {
+                k: getattr(approver, k) for k in ("name", "email", "public_key", "key_sha256", "enrollment_id")})
 
     # --- what the agent may ask for ---------------------------------------
 
@@ -173,10 +208,12 @@ class Gateway:
              f"{APPROVAL_WINDOW_S // 60} minutes, nothing is written."),
         ]), requested_by=self.agent_key.key_id)
         change.request = await assent_agent.request_signature(
-            pdf=change.sent_pdf, title=title, base_url=self.assent_base, api_url=self.assent_api, client=self.assent)
+            pdf=change.sent_pdf, title=title, base_url=self.assent_base, api_url=self.assent_api, client=self.assent,
+            approver=self.approver.email if self.approver else None)
         await self._commit("approval_requested", {
             "change_id": change.id, "proposal_sha256": change.proposal_sha256,
-            "document_id": change.request.document_id, "document_sha256": change.request.document_hash})
+            "document_id": change.request.document_id, "document_sha256": change.request.document_hash,
+            "approver_key_sha256": change.request.approver_key_sha256})
 
     async def write_without_approval(self) -> None:
         """What happens when the agent asks to write before anyone has signed."""
@@ -215,16 +252,30 @@ class Gateway:
         if status["state"] != "finalized":
             return
         # Raises until the signer's browser has returned the encrypted copy; the next poll tries again.
-        signed = await assent_agent.fetch_signed(
-            document_id, output_path=self.work_dir / f"{change.id}-signed.pdf",
-            api_url=self.assent_api, client=self.assent)
-        proof = await self.assent.get(f"{self.assent_api}/v1/assent/records/{signed['proof']['record_id']}/proof")
-        proof.raise_for_status()
+        try:
+            signed = await assent_agent.fetch_signed(
+                document_id, output_path=self.work_dir / f"{change.id}-signed.pdf",
+                api_url=self.assent_api, client=self.assent)
+        except NotApproved as exc:
+            async with self._lock:
+                if change.state == "waiting":
+                    change.state, change.note = "refused", str(exc)
+                    await self._commit("refused", {"change_id": change.id, "why": str(exc)})
+            return
+        proof = await self._assent_proof(signed["proof"]["record_id"])
+        if signed["approved_by"]:
+            event = json.loads((await self._assent_proof(signed["approved_by"]["record_id"]))["event_json"])
+            change.approver_passkey = event["signer"]["passkey"]
         async with self._lock:
             if change.state == "waiting":  # not rejected while we were downloading
                 change.signed_pdf = Path(signed["path"]).read_bytes()
-                change.assent_proof = proof.json()
+                change.assent_proof = proof
                 await self._approve_and_write(change, signed)
+
+    async def _assent_proof(self, record_id: str) -> dict[str, Any]:
+        res = await self.assent.get(f"{self.assent_api}/v1/assent/records/{record_id}/proof")
+        res.raise_for_status()
+        return res.json()
 
     async def _approve_and_write(self, change: Change, signed: dict[str, Any]) -> None:
         change.state = "writing"
@@ -237,11 +288,14 @@ class Gateway:
             await self._note_drift(current)
             if current != change.before:
                 raise Refused(f"the setpoint moved to {current:g} F after this was proposed; propose it again")
-            change.signer = signed["signatures"][-1]["signer"]
+            by = signed["approved_by"]
+            change.signer = {k: by[k] for k in ("name", "email")} if by else signed["signatures"][-1]["signer"]
             await self._commit("approved", {
                 "change_id": change.id, "proposal_sha256": change.proposal_sha256, "will_write": change.after,
                 "signed_pdf_sha256": signed["sha256"], "assent_record_id": signed["proof"]["record_id"],
-                "signer": change.signer, "signer_identity": assent_agent.SIGNER_IDENTITY_NOTE})
+                "signer": change.signer, "approver_key_sha256": by and by["key_sha256"],
+                "signer_identity": "Signed with this approver's registered passkey." if by
+                else assent_agent.SIGNER_IDENTITY_NOTE})
             # Tell the monitor what to expect first: a failed write may still have reached the PLC.
             self.known_setpoint = change.after
             await plc.write_setpoint(self.plc_port, change.after)

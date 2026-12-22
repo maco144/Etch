@@ -13,9 +13,11 @@ go to that server and stay on its chain permanently.
 
 ## What to click
 
+0. **Register an approver** (optional, but it's the strongest version). Open the invite, make a passkey, and type
+   the code it shows. From then on only that passkey can approve. Without this, any signature will do.
 1. **Let the agent propose a change.** The proposal goes on the chain, and a PDF goes out for signature.
 2. **Have the agent write anyway.** The gateway refuses and records the attempt.
-3. **Open and sign.** Draw a signature, then Review & Finish, then Finish & Publish. The setpoint steps up.
+3. **Open and sign.** Use the registered passkey, or draw a signature if nobody is registered. Then Review & Finish, then Finish & Publish. The setpoint steps up.
 4. **Change it at the panel.** This writes straight to the PLC. The gateway can't stop it, but it records it.
 5. **Check the log**, then edit a number or delete the newest record and check again.
 
@@ -39,6 +41,9 @@ python verify.py evidence.json --root <the root shown on the page>
   before the write, and no record was edited, removed or reordered up to the root you hold.
 - **The root has to leave the plant.** Without it, whoever runs the gateway can cut records off the end and the
   file still checks out. Etch does not publish roots anywhere by itself yet.
-- **The signer's name is typed, not verified.** The link is what authorizes signing.
+- **With a registered approver,** their own device signed the exact document, and `verify.py` checks that offline.
+  Whoever runs the gateway can't fake it, because the key never leaves the device. That the key belongs to that
+  person rests on whoever confirmed the code.
+- **Without one, the signer's name is typed, not verified.** The link is what authorizes signing.
 - **The gateway is not a firewall.** Modbus has no authentication, so a real plant must also block other writers.
 - **Not a safety system.** Don't connect it to real equipment.

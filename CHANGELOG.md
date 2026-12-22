@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Registered approvers.** A company registers each approver's passkey once, with `etch-approvers invite`
+  and `confirm`. `request_signature(approver=...)` then sends to that person, and `fetch_signed` raises
+  `NotApproved` unless their passkey signed the document that was sent. The approver list is a local file
+  that Etch never sees. The invite is encrypted, and a 12-character code read out by the approver catches a
+  leaked link. The MCP server can list approvers but not add them. The PLC demo uses it, and its offline
+  checker verifies the approver's signature.
 - **PLC approval demo** (`examples/plc_approval`). An agent proposes a setpoint change, a person signs
   it in Assent, and only then does a gateway write it to a simulated PLC over Modbus TCP. Every step is
   signed and committed to Etch, including refusals and changes made behind the gateway's back. The
@@ -25,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent documents fit phone screens.** Pages were always drawn at desktop width and ran off the side.
 - **Passkey signatures can be checked.** Assent kept the signature but dropped the public key and signed
   data, so nobody could verify one. It also covered only the PDF hash, not the name. The passkey now
   signs a statement naming the document, its hash and the signer, and everything needed to check it is

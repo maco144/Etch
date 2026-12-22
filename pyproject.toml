@@ -60,6 +60,7 @@ all = ["etch-provenance[postgres,qr,mcp,dev]"]
 
 [project.scripts]
 etch-assent-mcp = "etch.assent_mcp:main"
+etch-approvers = "etch.enroll:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["etch"]

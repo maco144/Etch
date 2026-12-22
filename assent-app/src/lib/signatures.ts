@@ -41,6 +41,69 @@ export type CapturedSignature = DrawnSignature | WebAuthnSignature;
 
 const RP_NAME = "Etch Assent";
 
+/** Make a new passkey on this device. `identity` is what the device's own passkey list will show. */
+export async function createPasskey(
+  identity: { email?: string; name?: string },
+  verification: UserVerificationRequirement = "preferred",
+): Promise<Passkey> {
+  requireWebAuthn();
+  const created = (await navigator.credentials.create({
+    publicKey: {
+      challenge: crypto.getRandomValues(new Uint8Array(32)), // unused: without attestation nothing signs it
+      rp: { id: window.location.hostname, name: RP_NAME },
+      user: {
+        id: crypto.getRandomValues(new Uint8Array(16)),
+        name: identity.email ?? "signer",
+        displayName: identity.name ?? "Signer",
+      },
+      pubKeyCredParams: [
+        { type: "public-key", alg: -7 }, // ES256
+        { type: "public-key", alg: -257 }, // RS256
+      ],
+      authenticatorSelection: { userVerification: verification, residentKey: "preferred" },
+      timeout: 60_000,
+      attestation: "none",
+    },
+  })) as PublicKeyCredential | null;
+  if (!created) throw new Error("Passkey enrollment cancelled");
+  const publicKey = (created.response as AuthenticatorAttestationResponse).getPublicKey?.();
+  if (!publicKey) throw new Error("This browser can't share the passkey's public key. Try another browser.");
+  return { credentialId: bufferToBase64(created.rawId), publicKey: bufferToBase64(publicKey) };
+}
+
+/** Have a passkey sign SHA-256(statement) as the WebAuthn challenge. */
+export async function signStatement(
+  statement: string,
+  passkey: Passkey,
+  verification: UserVerificationRequirement = "preferred",
+): Promise<PasskeyProof> {
+  requireWebAuthn();
+  const assertion = (await navigator.credentials.get({
+    publicKey: {
+      // WebAuthn's challenge is typed as ArrayBufferView<ArrayBuffer> in TS 5.7+,
+      // so we hand it a fresh ArrayBuffer rather than a plain Uint8Array view.
+      challenge: toArrayBuffer(hexToBytes(await sha256OfString(statement))),
+      rpId: window.location.hostname,
+      allowCredentials: [{ id: toArrayBuffer(base64ToBytes(passkey.credentialId)), type: "public-key" }],
+      userVerification: verification,
+      timeout: 60_000,
+    },
+  })) as PublicKeyCredential | null;
+  if (!assertion) throw new Error("Passkey signature cancelled");
+  const response = assertion.response as AuthenticatorAssertionResponse;
+  return {
+    statement,
+    public_key: passkey.publicKey,
+    client_data_json: bufferToBase64(response.clientDataJSON),
+    authenticator_data: bufferToBase64(response.authenticatorData),
+    signature: bufferToBase64(response.signature),
+  };
+}
+
+function requireWebAuthn() {
+  if (!window.PublicKeyCredential) throw new Error("Passkeys are not supported in this browser.");
+}
+
 /**
  * Create or re-use a passkey, then have it sign SHA-256(statement) as the
  * WebAuthn challenge. Returns everything a verifier needs, for the Etch record.
@@ -50,78 +113,14 @@ export async function signWithPasskey(args: {
   userEmail?: string;
   userName?: string;
   existing?: Passkey;
+  /** "required" makes the device check a fingerprint, face or PIN, not just a touch. */
+  verification?: UserVerificationRequirement;
 }): Promise<WebAuthnSignature> {
-  if (!window.PublicKeyCredential) {
-    throw new Error("WebAuthn is not supported in this browser");
-  }
-
-  // WebAuthn's challenge is typed as ArrayBufferView<ArrayBuffer> in TS 5.7+,
-  // so we hand it a fresh ArrayBuffer rather than a plain Uint8Array view.
-  const challenge = toArrayBuffer(hexToBytes(await sha256OfString(args.statement)));
-  const rpId = window.location.hostname;
-
-  let passkey = args.existing;
-
-  if (!passkey) {
-    const userId = crypto.getRandomValues(new Uint8Array(16));
-    const created = (await navigator.credentials.create({
-      publicKey: {
-        challenge,
-        rp: { id: rpId, name: RP_NAME },
-        user: {
-          id: userId,
-          name: args.userEmail ?? "signer",
-          displayName: args.userName ?? "Signer",
-        },
-        pubKeyCredParams: [
-          { type: "public-key", alg: -7 }, // ES256
-          { type: "public-key", alg: -257 }, // RS256
-        ],
-        authenticatorSelection: {
-          userVerification: "preferred",
-          residentKey: "preferred",
-        },
-        timeout: 60_000,
-        attestation: "none",
-      },
-    })) as PublicKeyCredential | null;
-
-    if (!created) throw new Error("Passkey enrollment cancelled");
-    const publicKey = (created.response as AuthenticatorAttestationResponse).getPublicKey?.();
-    if (!publicKey) throw new Error("This browser can't share the passkey's public key. Draw your signature instead.");
-    passkey = { credentialId: bufferToBase64(created.rawId), publicKey: bufferToBase64(publicKey) };
-  }
-
-  // Always ask the authenticator to sign this hash as the assertion challenge.
-  const assertion = (await navigator.credentials.get({
-    publicKey: {
-      challenge,
-      rpId,
-      allowCredentials: [
-        {
-          id: toArrayBuffer(base64ToBytes(passkey.credentialId)),
-          type: "public-key",
-        },
-      ],
-      userVerification: "preferred",
-      timeout: 60_000,
-    },
-  })) as PublicKeyCredential | null;
-
-  if (!assertion) throw new Error("Passkey signature cancelled");
-
-  const response = assertion.response as AuthenticatorAssertionResponse;
-
+  const passkey = args.existing ?? (await createPasskey({ email: args.userEmail, name: args.userName }, args.verification));
   return {
     mode: "webauthn",
     passkey,
-    proof: {
-      statement: args.statement,
-      public_key: passkey.publicKey,
-      client_data_json: bufferToBase64(response.clientDataJSON),
-      authenticator_data: bufferToBase64(response.authenticatorData),
-      signature: bufferToBase64(response.signature),
-    },
+    proof: await signStatement(args.statement, passkey, args.verification),
     pngDataUrl: renderPasskeyStamp(args.userEmail ?? "passkey"),
     widthPx: 320,
     heightPx: 96,

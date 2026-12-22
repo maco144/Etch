@@ -41,6 +41,10 @@
   ol li { display:grid; grid-template-columns:78px 1fr; gap:14px; padding:9px 0; border-top:1px solid var(--mist) }
   ol time { color:var(--stone) } ol li.bad { color:var(--rust); font-weight:600 } ol li.good { color:var(--navy); font-weight:600 }
 
+  .who { margin-top:30px; padding-bottom:26px; border-bottom:1px solid var(--mist) } .who p { max-width:72ch }
+  .who form { display:flex; flex-wrap:wrap; gap:12px; align-items:flex-end; margin-top:14px }
+  label { display:grid; gap:4px; font-size:15px; color:var(--stone) }
+  input { font:400 17px/1.2 var(--face); color:var(--ink); background:#fff; padding:11px 12px; border:2px solid #8b98b3; border-radius:4px; width:250px; max-width:100% }
   .check { margin-top:36px; background:var(--mist); border-radius:6px; padding:24px 26px }
   .check p { max-width:78ch } #result { margin-top:16px; min-height:54px } #result b { font-size:21px }
   #result.ok b { color:var(--navy) } #result.bad b { color:var(--rust) }
@@ -59,6 +63,22 @@
     <p>Setpoint <b id="set">–</b></p><p>Actual <b id="act">–</b></p>
   </header>
   <svg class="chart" id="chart" role="img" aria-label="Setpoint and actual temperature over the last three minutes"></svg>
+</section>
+
+<section class="who">
+  <h2>Who may approve</h2>
+  <p id="whotext"></p>
+  <div class="row" id="inviteqr"></div>
+  <form id="inviteform">
+    <label>Name<input name="name" value="Dana Ruiz" required></label>
+    <label>Email<input name="email" type="email" value="dana@example.com" required></label>
+    <button>Register an approver</button>
+  </form>
+  <form id="codeform" hidden>
+    <a class="sign" id="invitelink" target="_blank" rel="noopener">Open the invite</a>
+    <label id="codelabel"><span></span><input name="code" autocomplete="off" required></label>
+    <button id="confirm">Confirm</button>
+  </form>
 </section>
 
 <div class="work">
@@ -104,6 +124,7 @@ const clock = ts => new Date(ts * 1000).toLocaleTimeString([], {hour12:false});
 const signer = s => (s && (s.name || s.email)) || "Someone with the link";
 const LINES = {
   baseline: r => `Gateway started with the setpoint at ${deg(r.setpoint)}`,
+  approver_registered: r => `${r.name} registered a passkey. Only it can approve from now on`,
   proposal: r => `Agent proposed ${deg(r.before)} to ${deg(r.after)}`,
   approval_requested: () => "Sent to a person to sign",
   approved: r => `${signer(r.signer)} signed for ${deg(r.will_write)}`,
@@ -113,7 +134,7 @@ const LINES = {
   refused: r => `Gateway refused: ${r.why}`,
   unapproved_change: r => `Unapproved change: ${deg(r.before)} to ${deg(r.after)}, not made by the gateway`,
 };
-const TONE = {approved:"good", written:"good", refused:"bad", unapproved_change:"bad"};
+const TONE = {approver_registered:"good", approved:"good", written:"good", refused:"bad", unapproved_change:"bad"};
 const el = (tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e; };
 
@@ -146,11 +167,24 @@ function draw(s) {
 
 const PROGRESS = {sent:"Waiting for a signature.", opened:"The document is open. Waiting for a signature.",
   signing:"Signing now.", finalized:"Signed. Checking the signature before writing."};
-let qrFor = null, logged = -1;
+let qrFor = null, logged = -1, inviteFor = null;
+function renderApprover(s) {
+  const i = s.invite, a = s.approver;
+  $("whotext").textContent = i?.used ? `Someone used the invite. Ask ${i.name} to read you the code on their screen. A different code means it wasn't them.`
+    : i ? `${i.name} opens the invite on their own device and registers a passkey.`
+    : a ? `Only ${a.name}'s passkey can approve a change. Anyone else who gets the link can sign, but the gateway won't write.`
+    : "Nobody is registered yet, so whoever has the link can sign under any name.";
+  $("inviteform").hidden = !!(i || a); $("codeform").hidden = !i;
+  $("invitelink").hidden = !i || i.used || !!i.qr; if (i) $("invitelink").href = i.url;
+  $("codelabel").hidden = $("confirm").hidden = !i?.used; if (i) $("codelabel").firstElementChild.textContent = `Code on ${i.name}'s screen`;
+  const show = i && !i.used && i.qr ? i.url : null;
+  if (inviteFor !== show) { inviteFor = show;
+    $("inviteqr").innerHTML = show ? `<div class="qr">${i.qr}</div><p>Scan to open the invite<br>on the approver's phone.</p>` : ""; }
+}
 function render(s) {
   if (!s.history.length) return;
   const [, set, act] = s.history.at(-1), c = s.change, waiting = c && c.state === "waiting";
-  $("set").textContent = deg(set); $("act").textContent = deg(act); draw(s);
+  renderApprover(s); $("set").textContent = deg(set); $("act").textContent = deg(act); draw(s);
   $("step").textContent = c ? `${deg(c.before)} to ${deg(c.after)}` : "Nothing proposed yet";
   $("why").textContent = c ? c.reason : "The agent watches adhesion test results and suggests setpoint changes. It has no way to write them itself.";
   const states = {waiting:PROGRESS[c?.progress], writing:PROGRESS.finalized, rejected:"Rejected. The oven did not change.",
@@ -170,14 +204,16 @@ function render(s) {
   $("root").textContent = s.root; $("problem").textContent = s.problem || "";
   $("foot").textContent = "The oven is simulated and the agent is a script. The Modbus writes, signature, encryption and chain are real. " +
     (s.remote ? `Documents are signed at ${new URL(s.remote).host}, which holds only encrypted copies. ` : "Everything runs on this computer. ") +
-    "The signer's name is typed by the signer, not verified.";
+    (s.approver ? `${s.approver.name}'s passkey was confirmed by the code they read out.` : "The signer's name is typed by the signer, not verified.");
 }
 
 async function call(path) {
   const r = await fetch(path, {method:"POST"}), body = await r.json().catch(() => null);
-  $("error").textContent = r.ok ? "" : `Refused: ${body?.detail || r.statusText}.`;
+  $("error").textContent = r.ok ? "" : `Refused: ${(body?.detail || r.statusText).replace(/\.$/, "")}.`;
   tick(); return r.ok ? body : null;
 }
+for (const [id, path] of [["inviteform", "invite"], ["codeform", "confirm"]]) $(id).onsubmit = async e => {
+  e.preventDefault(); if (await call(`/demo/${path}?${new URLSearchParams(new FormData(e.target))}`)) e.target.reset(); };
 for (const id of ["propose", "reject", "jump", "bypass"]) $(id).onclick = async e => {
   e.target.disabled = true; try { await call(`/demo/${id}`) } finally { e.target.disabled = false } };
 for (const b of document.querySelectorAll("[data-check]")) b.onclick = async () => {

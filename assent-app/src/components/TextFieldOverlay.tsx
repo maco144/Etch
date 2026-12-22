@@ -131,7 +131,7 @@ export default function TextFieldOverlay({
         }}
         onKeyDown={swallow}
         placeholder={field.label || "Type here…"}
-        className={`w-full h-full bg-white/95 border-2 ${
+        className={`block w-full h-full bg-white/95 border-2 ${
           editable ? "border-dashed border-accent" : "border-solid border-border/40"
         } rounded-sm text-black outline-none focus:bg-white focus:border-accent`}
         style={{

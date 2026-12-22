@@ -19,7 +19,9 @@ etch/
 │   ├── assent_api.py        # FastAPI router: /v1/assent/* (anonymous PDF-signer events)
 │   ├── assent_docs_api.py   # FastAPI router: /v1/assent/document/* (E2EE ciphertext blobs for send-to-sign)
 │   ├── assent_agent.py      # Assent sender for agents: text→PDF, local AES-GCM, sign link, status, fetch + proof check
-│   ├── assent_mcp.py        # stdio MCP server `etch-assent-mcp` exposing assent_agent as three tools
+│   ├── assent_mcp.py        # stdio MCP server `etch-assent-mcp` exposing assent_agent as tools
+│   ├── approvers.py         # Local registry of approvers' passkeys; what counts as their approval
+│   ├── enroll.py            # `etch-approvers` CLI: encrypted invite, spoken code, confirm
 │   ├── backfill_payloads.py # One-off: recover payload_json for rows written before it was stored
 │   ├── dooh_api.py          # FastAPI router: /v1/dooh/* (playback receipts, API key auth)
 │   ├── glyph.py             # Shortcodes (Crockford base32 + checksum) + bar/QR sigil rendering
@@ -58,6 +60,7 @@ etch/
 │   ├── test_assent_agent.py       # Assent agent/MCP: e2e recipient replay, status, fetch, proof check
 │   ├── test_payload_binding.py    # payload_json stored on every write; backfill recovers it byte for byte
 │   ├── test_dooh.py               # DOOH SDK: unit + integration + e2e
+│   ├── test_approvers.py          # Enrolment, stolen links, who can and can't approve
 │   ├── test_passkey.py            # Passkey signatures: tampering, junk, stamp + fetch; shares a fixture with TS
 │   ├── test_plc_approval.py       # examples/plc_approval: no signature, no write; tampering caught
 │   ├── test_glyph.py              # Shortcode encode/decode, checksum, sigil render
@@ -222,7 +225,7 @@ read-only and registers nothing.
 - `request_signature()` — Text → one-page PDF (or an existing PDF), encrypted locally, uploaded as ciphertext; returns `sign_url` (key + write token in the fragment)
 - `signature_status()` — Reads the public chain: sent / opened / signing / finalized; flags a signer shown different bytes
 - `fetch_signed()` — Downloads, decrypts, saves only if SHA-256 equals the `finalized` hash; `check_proof()` recomputes the inclusion proof
-- `assent_mcp.server` — `MCPServer` with the three tools; `AssentError` is re-raised as `ToolError` so the agent sees the reason
+- `assent_mcp.server` — `MCPServer` with those tools plus `list_approvers` (read-only); `AssentError` is re-raised as `ToolError` so the agent sees the reason
 
 ### glyph.py — Shortcodes + Sigils
 - `encode_shortcode()` / `decode_shortcode()` / `verify_shortcode()` — Crockford base32

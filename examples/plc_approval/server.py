@@ -64,6 +64,7 @@ def create_app(work_dir: Path, port: int, assent_url: str | None = None):
     from fastapi.staticfiles import StaticFiles
 
     from etch import assent_docs_api
+    from etch.assent_agent import AssentError
     from etch.auth import bootstrap_namespace
     from etch.server import app as etch_app
 
@@ -114,6 +115,7 @@ def create_app(work_dir: Path, port: int, assent_url: str | None = None):
         failing_since: float | None = None
         while True:
             try:
+                await gw.poll_invite()
                 await gw.poll_approval()
                 live["approval_problem"], failing_since = None, None
             except Exception as exc:  # noqa: BLE001  shown on the page, and the next pass retries
@@ -126,6 +128,7 @@ def create_app(work_dir: Path, port: int, assent_url: str | None = None):
 
     app = FastAPI(title="PLC approval demo", lifespan=lifespan, docs_url=None, redoc_url=None)
 
+    @app.exception_handler(AssentError)
     @app.exception_handler(Refused)
     async def refused(_, exc: Refused):
         return JSONResponse({"detail": str(exc)}, status_code=409)
@@ -152,9 +155,24 @@ def create_app(work_dir: Path, port: int, assent_url: str | None = None):
             "history": list(history), "window": HISTORY_S, "change": shown, "root": gw.root,
             "records": [{"index": i, **json.loads(r["signed_json"]), "ts": r["proof"]["timestamp"]}
                         for i, r in enumerate(gw.records)],
+            "approver": gw.approver and {"name": gw.approver.name, "email": gw.approver.email},
+            "invite": gw.invite and {**{k: gw.invite[k] for k in ("name", "url", "used")},
+                                     "qr": qr_svg(gw.invite["url"]) if assent_url else None},
             "problem": live.get("oven_problem") or live.get("approval_problem"),
             "remote": assent_url,
         }
+
+    @app.post("/demo/invite")
+    async def invite(name: str, email: str):
+        if not assent_url:
+            assent_docs_api._upload_limiter.reset()
+        await gateway().invite_approver(name, email)
+        return {}
+
+    @app.post("/demo/confirm")
+    async def confirm(code: str):
+        await gateway().confirm_approver(code)
+        return {}
 
     @app.post("/demo/propose")
     async def propose():
@@ -219,6 +237,7 @@ def create_app(work_dir: Path, port: int, assent_url: str | None = None):
     # The Assent signing page, served the way deploy/Caddyfile.assent serves it.
     app.mount("/assent/assets", StaticFiles(directory=SPA / "assets"))
 
+    @app.get("/enroll/{rest:path}")
     @app.get("/sign/{rest:path}")
     @app.get("/verify/{rest:path}")
     async def assent_page(rest: str):

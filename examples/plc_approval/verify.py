@@ -18,7 +18,10 @@ from pathlib import Path
 from typing import Any
 
 from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric import ec, padding
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 GENESIS = "0" * 64
 CLOCK_TOLERANCE_S = 120  # Assent and the gateway may run on different machines
@@ -52,6 +55,29 @@ def signature_ok(public_b64url: str, message: str, signature_b64: str) -> bool:
         return False
 
 
+def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str, document_sha256: str) -> bool:
+    """Did the registered approver's own device sign this document, after a fingerprint, face or PIN check?
+
+    The gateway never holds that device's key, so not even whoever runs the gateway can make this up.
+    """
+    try:
+        client_data, authenticator = (base64.b64decode(passkey[k]) for k in ("client_data_json", "authenticator_data"))
+        client = json.loads(client_data)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(passkey["statement"].encode()).digest()).rstrip(b"=")
+        if (json.loads(passkey["statement"]) != {
+                "type": "etch-assent-passkey/1", "document_id": document_id, "document_hash": document_sha256,
+                "name": approver["name"], "email": approver["email"]}
+                or client["type"] != "webauthn.get" or client["challenge"] != challenge.decode()
+                or authenticator[32] & 0x05 != 0x05):  # present, and checked by the device
+            return False
+        key = load_der_public_key(base64.b64decode(approver["public_key"]))
+        how = ([ec.ECDSA(SHA256())] if isinstance(key, ec.EllipticCurvePublicKey) else [padding.PKCS1v15(), SHA256()])
+        key.verify(base64.b64decode(passkey["signature"]), authenticator + hashlib.sha256(client_data).digest(), *how)
+        return True
+    except (InvalidSignature, AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
 def check_write(written: dict, history: list[dict], times: dict[str, float], approvals: dict) -> list[str]:
     """Everything that must be true before a write counts as approved by a person."""
     cid = written["change_id"]
@@ -74,6 +100,12 @@ def check_write(written: dict, history: list[dict], times: dict[str, float], app
         problems.append("the signed document was altered")
     if not proposal["after"] == approved["will_write"] == written["after"] or proposal["before"] != written["before"]:
         problems.append("the value written is not the value that was approved")
+    # The approver on record when this was sent out. Once there is one, nobody else's signature will do.
+    before = history[:history.index(requested)]
+    approver = next((r for r in reversed(before) if r["kind"] == "approver_registered"), None)
+    if approver and not passkey_ok(files.get("approver_passkey"), approver, requested["document_id"],
+                                   requested["document_sha256"]):
+        problems.append(f"it was not signed with {approver['name']}'s registered passkey")
     proof = files["assent_proof"]
     problems += [f"Assent proof: {p}" for p in proof_problems(proof, sha256(signed))]
     if json.loads(proof["payload_json"]).get("external_id") != requested["document_id"]:

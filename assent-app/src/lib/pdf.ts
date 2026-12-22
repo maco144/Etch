@@ -50,25 +50,32 @@ export async function loadPdfForRender(bytes: Uint8Array): Promise<PdfDocProxy> 
 export async function renderPage(
   doc: PdfDocProxy,
   pageNumber: number,
-  scale = 1.5,
+  maxWidthPx = Infinity,
 ): Promise<RenderedPage> {
   const page = await doc.getPage(pageNumber);
-  const viewport = page.getViewport({ scale });
+  const unscaled = page.getViewport({ scale: 1 });
+  // Fit narrow screens. The backing canvas stays at least 1.5x so text is sharp when a phone zooms in.
+  const scale = Math.min(1.5, maxWidthPx / unscaled.width);
+  const density = Math.max(1.5 / scale, window.devicePixelRatio || 1);
+  const viewport = page.getViewport({ scale: scale * density });
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
+  const widthPx = canvas.width / density;
+  const heightPx = canvas.height / density;
+  canvas.style.width = `${widthPx}px`;
+  canvas.style.height = `${heightPx}px`;
   canvas.className = "pdf-page rounded-md";
   const ctx = canvas.getContext("2d")!;
   await page.render({ canvasContext: ctx, viewport }).promise;
 
-  const unscaled = page.getViewport({ scale: 1 });
   return {
     pageNumber,
     canvas,
     widthPt: unscaled.width,
     heightPt: unscaled.height,
-    widthPx: canvas.width,
-    heightPx: canvas.height,
+    widthPx,
+    heightPx,
     scale,
   };
 }

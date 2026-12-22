@@ -143,7 +143,7 @@ the same way costs the recipient nothing and stops a passerby who guesses a
 ### V2a — Agent sender (MCP) — *as built*
 
 The V2 flow with an agent in the sender's seat. `pip install "etch-provenance[mcp]"` installs
-`etch-assent-mcp`, a stdio MCP server with three tools:
+`etch-assent-mcp`, a stdio MCP server with these tools (plus `list_approvers`, below):
 
 1. `request_signature` turns plain text into a one-page sign-off PDF (or takes an existing PDF),
    encrypts it on the agent's machine, uploads the ciphertext, stamps `uploaded` at index 0, and
@@ -159,6 +159,34 @@ The V2 flow with an agent in the sender's seat. `pip install "etch-provenance[mc
 The recipient side is unchanged: the signer gets the normal Sign page. The agent's `verify_url`
 uses the `rec_` id of the `uploaded` (or `finalized`) event. The Verify page also resolves bare
 server-issued document ids, which is what the stamp on a send-to-sign PDF carries.
+
+### V2b — Registered approvers — *as built*
+
+A passkey signature proves a key signed. Registration ties the key to a person, so "someone approved"
+becomes "Dana approved". Code: `etch/approvers.py`, `etch/enroll.py`, `assent-app/src/routes/Enroll.tsx`.
+
+1. An admin runs `etch-approvers invite "Dana Ruiz" dana@example.com --org "Acme Glass"`. The invite goes
+   into the encrypted document store; the link is `/enroll/{id}#key=…&wt=…`.
+2. Dana opens it and makes one passkey, which signs a statement naming the invite, company, name and email.
+   The encrypted reply replaces the invite. Dana's screen shows a 12-character code derived from the key.
+3. The admin gets the code from Dana in person or on a call they place, and runs
+   `etch-approvers confirm {id} {code}`. Only then is the key added to `~/.etch/assent/approvers.json`.
+4. `request_signature(approver="dana@example.com")` adds `&approver=…` to the sign link, so the Sign page asks
+   for that passkey. `fetch_signed` returns `approved_by`, or raises `NotApproved`.
+
+What counts as approval is decided by `fetch_signed`, never by the link or the Sign page: a valid passkey
+signature, by the registered key, with a fingerprint, face or PIN check, over the hash of the document
+that was *sent*. The finished PDF is not covered by the passkey, since anyone with the link can produce it.
+
+- **The code is the identity check.** A leaked link used by someone else gives a different code. An admin who
+  skips the call, or asks for the code over the channel the link leaked through, loses that protection.
+- **Whoever can write `approvers.json` can add an approver.** Keep it on the machine that enforces approvals,
+  not where the agents being approved run. The MCP tools can only read it.
+- **A passkey works only on the site it was made on.** Register and approve on the same host.
+- **Removing or re-registering an approver** voids requests that haven't been fetched yet.
+- **Synced passkeys** (iCloud, Google) can be on all of that person's devices. Assent asks for no attestation.
+- Nothing about registration is written to Etch's chain. A gateway that needs a record of it writes its own,
+  as `examples/plc_approval` does.
 
 ### V3 — Accounts + billing — *planned, not started*
 

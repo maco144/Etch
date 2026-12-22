@@ -47,8 +47,20 @@ def _b64(value: Any) -> bytes:
 
 def verify_passkey(event: dict[str, Any]) -> PasskeyResult:
     """Check ``event["signer"]["passkey"]`` against the event it is attached to. Raises PasskeyError."""
+    signer = event.get("signer") or {}
+    return verify_statement(signer.get("passkey"), {
+        "type": STATEMENT_TYPE,
+        "document_id": event["document_id"],
+        "document_hash": event["document_hash"],
+        "name": signer.get("name"),
+        "email": signer.get("email"),
+    })
+
+
+def verify_statement(passkey: Any, expected: dict[str, Any]) -> PasskeyResult:
+    """Check that ``passkey`` is a valid signature over exactly the ``expected`` statement."""
     try:
-        return _verify(event)
+        return _verify(passkey, expected)
     except PasskeyError:
         raise
     except InvalidSignature:
@@ -57,17 +69,7 @@ def verify_passkey(event: dict[str, Any]) -> PasskeyResult:
         raise PasskeyError(f"the passkey data is malformed ({type(exc).__name__})") from exc
 
 
-def _verify(event: dict[str, Any]) -> PasskeyResult:
-    signer = event["signer"]
-    passkey = signer["passkey"]
-
-    expected = {
-        "type": STATEMENT_TYPE,
-        "document_id": event["document_id"],
-        "document_hash": event["document_hash"],
-        "name": signer.get("name"),
-        "email": signer.get("email"),
-    }
+def _verify(passkey: dict[str, Any], expected: dict[str, Any]) -> PasskeyResult:
     if json.loads(passkey["statement"]) != expected:
         raise PasskeyError("the passkey signed a different document or signer")
 

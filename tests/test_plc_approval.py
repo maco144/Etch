@@ -21,6 +21,7 @@ from examples.plc_approval import gateway as gw_mod
 from examples.plc_approval import plc
 from examples.plc_approval.verify import verify
 
+from .test_approvers import new_key, sign_request, use_invite
 from .test_assent_agent import http  # noqa: F401  (fixture: the real routers on an in-memory database)
 
 
@@ -158,6 +159,42 @@ async def test_a_change_at_the_panel_is_recorded_and_voids_the_pending_approval(
     assert result["ok"], result["problems"]
     assert [u["after"] for u in result["unapproved_changes"]] == [371.0]
     assert result["approved_writes"] == []
+
+
+async def _registered(rig, key):
+    gw, _, client = rig
+    await gw.invite_approver("Dana Ruiz", "dana@example.com")
+    await gw.poll_invite()
+    assert gw.invite["used"] is False
+    code = await use_invite(client, gw.invite["url"], key, origin="http://testserver")
+    await gw.poll_invite()
+    assert gw.invite["used"] is True
+    await gw.confirm_approver(code)
+
+
+async def test_a_registered_approver_is_the_only_one_who_can_move_the_oven(rig):
+    gw, oven, client = rig
+    key = new_key()
+    await _registered(rig, key)
+
+    thief = await gw.propose(378.0, "under-cured")
+    await sign(client, thief)  # has the link, types "Dana Ruiz", draws a signature
+    await gw.poll_approval()
+    assert (thief.state, oven.setpoint, kinds(gw)[-1]) == ("refused", 3650, "refused")
+
+    change = await gw.propose(378.0, "under-cured")
+    await sign_request(client, change.request, key, origin="http://testserver")
+    await gw.poll_approval()
+    assert (change.state, oven.setpoint, change.signer["name"]) == ("written", 3780, "Dana Ruiz")
+    good = gw.evidence()
+    result = verify(good, gw.root)
+    assert result["ok"], result["problems"]
+
+    want = "it was not signed with Dana Ruiz's registered passkey"
+    for swap in (None, {}, {**good["approvals"][change.id]["approver_passkey"], "signature": "AAAA"}):
+        bad = copy.deepcopy(good)
+        bad["approvals"][change.id]["approver_passkey"] = swap
+        assert any(want in p for p in verify(bad, gw.root)["problems"])
 
 
 def _edit(entry, **changes):

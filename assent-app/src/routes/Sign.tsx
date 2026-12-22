@@ -24,6 +24,7 @@ import {
   readKeyFromFragment,
   readWriteTokenFromFragment,
 } from "../lib/crypto";
+import { parseApproverHint, type ApproverHint } from "../lib/enroll";
 import { takePending } from "../lib/handoff";
 import { newDocumentId, sha256, toArrayBuffer } from "../lib/hash";
 import { pathFor, verifyPath } from "../lib/routing";
@@ -91,7 +92,10 @@ export default function Sign() {
   const [pagesByNumber, setPagesByNumber] = useState<Map<number, RenderedPage>>(new Map());
   const [signatureFields, setSignatureFields] = useState<SignatureFieldValue[]>([]);
   const [signingFieldId, setSigningFieldId] = useState<string | null>(null);
-  const passkeyRef = useRef<Passkey | null>(null);
+  // Sent to one registered approver: only their passkey counts, so that's all we offer. Whoever sent this
+  // checks the signature itself; this only keeps the signer from wasting their time.
+  const [approver] = useState<ApproverHint | null>(() => (isRecipient ? readApprover() : null));
+  const passkeyRef = useRef<Passkey | null>(approver?.passkey ?? null);
   const [textFields, setTextFields] = useState<TextFieldValue[]>([]);
   const [checkboxes, setCheckboxes] = useState<CheckboxFieldValue[]>([]);
   const [detection, setDetection] = useState<DetectionSummary | null>(null);
@@ -103,7 +107,7 @@ export default function Sign() {
 
   const [stage, setStage] = useState<Stage>({
     step: "placing",
-    signer: { email: "", name: "" },
+    signer: { email: approver?.email ?? "", name: approver?.name ?? "" },
   });
   const [showPad, setShowPad] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -412,8 +416,9 @@ export default function Sign() {
       for (const f of found) {
         const loc = { page: f.page, x: f.x, y: f.y, width: f.width, height: f.height };
         if (f.kind === "text") {
-          const prefilled = !f.value && f.hint === "date";
-          const value = f.value || (prefilled ? today : "");
+          const known = { date: today, name: approver?.name, email: approver?.email }[f.hint as string] ?? "";
+          const prefilled = !f.value && !!known;
+          const value = f.value || known;
           const guessed = f.source === "heuristic";
           const text: TextFieldValue = {
             id: crypto.randomUUID(),
@@ -561,13 +566,18 @@ export default function Sign() {
         userEmail: stage.signer.email || undefined,
         userName: stage.signer.name || undefined,
         existing: passkeyRef.current ?? undefined,
+        verification: approver ? "required" : "preferred",
       });
       passkeyRef.current = sig.passkey;
       await signOneField(fieldId, sig);
     } catch (err) {
       setBusyMsg(null);
       setSigningFieldId(null);
-      setError(errorText(err, "Passkey signing failed."));
+      setError(
+        approver && err instanceof DOMException && err.name === "NotAllowedError"
+          ? `That didn't work. Use the device where ${approver.name} registered their passkey, then try again.`
+          : errorText(err, "Passkey signing failed."),
+      );
     }
   };
 
@@ -649,7 +659,9 @@ export default function Sign() {
   const unsignedCount = signatureFields.filter((f) => !f.signed && !f.suggested).length;
   const signedFields = signatureFields.filter((f) => f.signed);
   const canFinish =
-    unsignedCount === 0 && (signedFields.length > 0 || filledTextFields.length > 0 || checkedBoxes.length > 0);
+    unsignedCount === 0 &&
+    (!approver || signedFields.length > 0) &&
+    (signedFields.length > 0 || filledTextFields.length > 0 || checkedBoxes.length > 0);
 
   const finishAndPublish = async () => {
     if (!bytes || !originalHashRef.current || !lastHashRef.current) return;
@@ -912,12 +924,15 @@ export default function Sign() {
             <div>
               <div className="text-sm font-medium mb-1">Your identity</div>
               <div className="text-xs text-text-muted mb-3">
-                Shown on the verify page. Optional — leave blank to sign anonymously.
+                {approver
+                  ? "This was sent to one approver. Only their registered passkey can approve it."
+                  : "Shown on the verify page. Optional — leave blank to sign anonymously."}
               </div>
               <label className="block text-xs text-text-dim mb-1">Name</label>
               <input
                 type="text"
                 value={stage.signer.name}
+                readOnly={!!approver}
                 onChange={(e) => setSignerField("name", e.target.value)}
                 className="w-full bg-bg border border-border rounded px-3 py-1.5 text-sm"
               />
@@ -925,6 +940,7 @@ export default function Sign() {
               <input
                 type="email"
                 value={stage.signer.email}
+                readOnly={!!approver}
                 onChange={(e) => setSignerField("email", e.target.value)}
                 className="w-full bg-bg border border-border rounded px-3 py-1.5 text-sm"
               />
@@ -1010,8 +1026,8 @@ export default function Sign() {
               <div className="text-sm font-medium mb-2">Sign</div>
               {signatureFields.length === 0 ? (
                 <p className="text-xs text-text-muted">
-                  Place a signature field above, then sign it here. Optional —
-                  text fields or check marks alone are enough to finish.
+                  Place a signature field above, then sign it here.
+                  {!approver && " Optional — text fields or check marks alone are enough to finish."}
                 </p>
               ) : (
                 <ul className="space-y-2">
@@ -1025,14 +1041,16 @@ export default function Sign() {
                         <span className="chip-success">Signed</span>
                       ) : (
                         <span className="flex gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => startDrawnSignature(f.id)}
-                            disabled={!!busyMsg}
-                            className="btn-secondary text-xs px-2.5 py-1 disabled:opacity-40"
-                          >
-                            Draw
-                          </button>
+                          {!approver && (
+                            <button
+                              type="button"
+                              onClick={() => startDrawnSignature(f.id)}
+                              disabled={!!busyMsg}
+                              className="btn-secondary text-xs px-2.5 py-1 disabled:opacity-40"
+                            >
+                              Draw
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => startPasskeySignature(f.id)}
@@ -1305,6 +1323,14 @@ function buildEvent(args: {
       platform: navigator.platform,
     },
   };
+}
+
+function readApprover(): ApproverHint | null {
+  try {
+    return parseApproverHint(window.location.hash);
+  } catch {
+    return null; // a damaged link still opens; the sender's check decides what counts
+  }
 }
 
 function errorText(err: unknown, fallback: string): string {

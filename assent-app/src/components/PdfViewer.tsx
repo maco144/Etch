@@ -49,7 +49,7 @@ export default function PdfViewer({
 
         const pageMap = new Map<number, RenderedPage>();
         for (let i = 1; i <= doc.numPages; i++) {
-          const page = await renderPage(doc, i, 1.5);
+          const page = await renderPage(doc, i, containerRef.current?.clientWidth || undefined);
           if (cancelled) return;
           pageMap.set(i, page);
           setRendered(new Map(pageMap));

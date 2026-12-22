@@ -84,11 +84,13 @@ export default function SignatureField({
           draggable={false}
         />
       ) : (
-        <div className="flex flex-col items-center justify-center h-full">
-          <span className="text-xs font-medium text-accent">{field.suggested ? "Sign here?" : "Sign here"}</span>
-          <span className="text-[10px] text-text-muted">
-            {field.suggested ? "suggested — click to sign, or remove" : "click to sign, drag to move"}
-          </span>
+        <div className="flex flex-col items-center justify-center h-full whitespace-nowrap">
+          <span className="text-xs font-medium text-accent leading-none">{field.suggested ? "Sign here?" : "Sign here"}</span>
+          {width >= 200 && height >= 32 && (
+            <span className="text-[10px] text-text-muted">
+              {field.suggested ? "suggested — click to sign, or remove" : "click to sign, drag to move"}
+            </span>
+          )}
         </div>
       )}
       {interactive &&
