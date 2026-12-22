@@ -218,7 +218,7 @@ Embed returns lossless WAV; the spread-spectrum layer survives the artist's own 
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/health` | `{"status":"ok","service":"etch","version":"0.3.0"}` |
+| `GET` | `/health` | `{"status":"ok","service":"etch","version":"0.4.0"}` |
 
 ---
 

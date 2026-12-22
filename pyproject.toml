@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "etch-provenance"
-version = "0.3.0"
+version = "0.4.0"
 description = "Content provenance on a tamper-evident Merkle chain — register, verify, and prove content existed at a point in time."
 readme = "README.md"
 license = { text = "Rising Sun License v1.0" }

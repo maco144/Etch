@@ -94,7 +94,7 @@ section { padding: 128px 0 0; }
 .note { font-size: 13.5px; }
 
 pre { font: inherit; font-size: 14px; line-height: 1.75; background: var(--panel); border-left: 3px solid var(--line); padding: 18px 20px; overflow-x: auto; margin-top: 14px; }
-pre i { font-style: normal; color: var(--dim); } pre em { font-style: normal; color: var(--green); }
+pre em { font-style: normal; color: var(--green); }
 .code h3 { margin-top: 36px; } .code h3:first-child { margin-top: 0; }
 
 .block { margin-top: 128px; padding: 88px 0; background: var(--green); color: var(--bg); }
@@ -227,9 +227,7 @@ html:not(.js) .chap, html:not(.js) .change { display: none; }
 <pre tabindex="0">pip install <em>"etch-provenance[mcp]"</em>
 claude mcp add etch-assent -- etch-assent-mcp</pre>
     <h3>Accept one person's passkey only</h3>
-<pre tabindex="0"><i># newer than the PyPI release, so install from GitHub</i>
-pip install <em>"etch-provenance[mcp] @ git+https://github.com/maco144/Etch"</em>
-etch-approvers invite <em>"Dana Ruiz" dana@example.com</em></pre>
+<pre tabindex="0">etch-approvers invite <em>"Dana Ruiz" dana@example.com</em></pre>
     <h3>Record any file by its hash</h3>
 <pre tabindex="0">HASH=$(sha256sum contract.pdf | cut -d<em>' '</em> -f1)
 curl https://etch.locker/v1/proof \

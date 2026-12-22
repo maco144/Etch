@@ -65,7 +65,7 @@ ruff check etch/ tests/
 ## Documentation Map
 
 - **README.md** — public front door: full endpoint tables, auth, configuration
-- **CHANGELOG.md** — Keep a Changelog; `v0.3.0` is the latest release, everything since is Unreleased
+- **CHANGELOG.md** — Keep a Changelog; `v0.4.0` is the latest release, everything since is Unreleased
 - **PROJECT_INDEX.md** — repo map, module-by-module; read before exploring
 - **docs/ETCH_ASSENT_SPEC.md** — Assent; sections marked *as built* are authoritative,
   *planned* ones may not exist yet

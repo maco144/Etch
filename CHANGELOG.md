@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] — 2026-12-22
+
 ### Changed
 
 - **New homepage.** It leads with human approval of agent actions and a chain the visitor can break: every seal is
@@ -240,6 +242,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI matrix across Python 3.11/3.12/3.13 with ruff linting, and a release
   workflow publishing to PyPI via OIDC trusted publishing.
 
-[Unreleased]: https://github.com/maco144/Etch/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/maco144/Etch/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/maco144/Etch/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/maco144/Etch/releases/tag/v0.3.0
 [0.2.0]: https://github.com/maco144/Etch/releases/tag/v0.2.0

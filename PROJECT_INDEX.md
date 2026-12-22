@@ -94,7 +94,7 @@ etch/
 ├── Dockerfile              # Python 3.12-slim, non-root, port 8100
 ├── docker-compose.yml      # etch (8101) + postgres + nginx
 ├── README.md               # Quick start, full API reference, configuration
-├── CHANGELOG.md            # Keep a Changelog format; v0.3.0 is the latest release
+├── CHANGELOG.md            # Keep a Changelog format; v0.4.0 is the latest release
 └── LICENSE.md              # Rising Sun License v1.0
 ```
 
@@ -181,7 +181,7 @@ expected next step, and double-encoding would waste headroom. Extract is
 read-only and registers nothing.
 
 ### Other
-- `GET /health` → `{"status":"ok","service":"etch","version":"0.3.0"}`
+- `GET /health` → `{"status":"ok","service":"etch","version":"0.4.0"}`
 
 ## Core Modules
 
