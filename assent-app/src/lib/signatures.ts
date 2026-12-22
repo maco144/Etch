@@ -1,12 +1,13 @@
 // Signature strategies for Assent. Two modes:
 //   draw:     capture a trace on a canvas → PNG data URL
-//   webauthn: sign the PDF hash with a platform authenticator (Touch ID etc.)
+//   webauthn: sign a statement naming the PDF and signer with a passkey (Touch ID etc.)
 //
-// Drawn signatures are good enough for ESIGN/UETA. WebAuthn adds a hardware-
-// backed non-repudiation layer — the private key never leaves the authenticator,
-// so we can prove a specific credential signed this exact document hash.
+// Drawn signatures are good enough for ESIGN/UETA. A passkey adds a signature
+// anyone can check: the holder of that key approved this document under this
+// name. It doesn't prove who the holder is.
 
-import { bufferToBase64, hexToBytes, toArrayBuffer } from "./hash";
+import type { PasskeyProof } from "./etch";
+import { bufferToBase64, hexToBytes, sha256OfString, toArrayBuffer } from "./hash";
 
 export type SignatureMode = "drawn" | "webauthn";
 
@@ -17,13 +18,16 @@ export interface DrawnSignature {
   heightPx: number;
 }
 
+/** A passkey made in this session. Browsers reveal the public key only at creation, so keep it for reuse. */
+export interface Passkey {
+  credentialId: string;
+  publicKey: string;
+}
+
 export interface WebAuthnSignature {
   mode: "webauthn";
-  credentialId: string;
-  attestation?: string;
-  clientDataJson?: string;
-  authenticatorData?: string;
-  signature?: string;
+  passkey: Passkey;
+  proof: PasskeyProof;
   pngDataUrl: string; // Visual "Signed by passkey" stamp for the flatten step.
   widthPx: number;
   heightPx: number;
@@ -38,17 +42,14 @@ export type CapturedSignature = DrawnSignature | WebAuthnSignature;
 const RP_NAME = "Etch Assent";
 
 /**
- * Create or re-use a WebAuthn credential, then produce an assertion over the
- * document hash. The assertion signs a challenge = hashBytes, so the resulting
- * signature binds a specific authenticator to this specific PDF.
- *
- * Returns everything we need to embed in the Etch record.
+ * Create or re-use a passkey, then have it sign SHA-256(statement) as the
+ * WebAuthn challenge. Returns everything a verifier needs, for the Etch record.
  */
 export async function signWithPasskey(args: {
-  documentHashHex: string;
+  statement: string;
   userEmail?: string;
   userName?: string;
-  existingCredentialIdB64?: string;
+  existing?: Passkey;
 }): Promise<WebAuthnSignature> {
   if (!window.PublicKeyCredential) {
     throw new Error("WebAuthn is not supported in this browser");
@@ -56,12 +57,12 @@ export async function signWithPasskey(args: {
 
   // WebAuthn's challenge is typed as ArrayBufferView<ArrayBuffer> in TS 5.7+,
   // so we hand it a fresh ArrayBuffer rather than a plain Uint8Array view.
-  const challenge = toArrayBuffer(hexToBytes(args.documentHashHex));
+  const challenge = toArrayBuffer(hexToBytes(await sha256OfString(args.statement)));
   const rpId = window.location.hostname;
 
-  let credentialIdB64 = args.existingCredentialIdB64;
+  let passkey = args.existing;
 
-  if (!credentialIdB64) {
+  if (!passkey) {
     const userId = crypto.getRandomValues(new Uint8Array(16));
     const created = (await navigator.credentials.create({
       publicKey: {
@@ -86,7 +87,9 @@ export async function signWithPasskey(args: {
     })) as PublicKeyCredential | null;
 
     if (!created) throw new Error("Passkey enrollment cancelled");
-    credentialIdB64 = bufferToBase64(new Uint8Array(created.rawId));
+    const publicKey = (created.response as AuthenticatorAttestationResponse).getPublicKey?.();
+    if (!publicKey) throw new Error("This browser can't share the passkey's public key. Draw your signature instead.");
+    passkey = { credentialId: bufferToBase64(created.rawId), publicKey: bufferToBase64(publicKey) };
   }
 
   // Always ask the authenticator to sign this hash as the assertion challenge.
@@ -96,7 +99,7 @@ export async function signWithPasskey(args: {
       rpId,
       allowCredentials: [
         {
-          id: toArrayBuffer(base64ToBytes(credentialIdB64)),
+          id: toArrayBuffer(base64ToBytes(passkey.credentialId)),
           type: "public-key",
         },
       ],
@@ -111,10 +114,14 @@ export async function signWithPasskey(args: {
 
   return {
     mode: "webauthn",
-    credentialId: credentialIdB64,
-    clientDataJson: bufferToBase64(new Uint8Array(response.clientDataJSON)),
-    authenticatorData: bufferToBase64(new Uint8Array(response.authenticatorData)),
-    signature: bufferToBase64(new Uint8Array(response.signature)),
+    passkey,
+    proof: {
+      statement: args.statement,
+      public_key: passkey.publicKey,
+      client_data_json: bufferToBase64(response.clientDataJSON),
+      authenticator_data: bufferToBase64(response.authenticatorData),
+      signature: bufferToBase64(response.signature),
+    },
     pngDataUrl: renderPasskeyStamp(args.userEmail ?? "passkey"),
     widthPx: 320,
     heightPx: 96,

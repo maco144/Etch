@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { fetchProof, type AssentChainResponse, type AssentReceipt } from "../lib/etch";
+import { checkPasskeys, type PasskeyCheck } from "../lib/passkey";
 import { checkSigners, type SignerCheck } from "../lib/signerCheck";
 
 interface Props {
@@ -15,9 +16,14 @@ interface Props {
 export default function VerifyChain({ chain, uploadedHash }: Props) {
   const [showDetails, setShowDetails] = useState(false);
   const [signerCheck, setSignerCheck] = useState<SignerCheck | "checking" | "failed" | null>("checking");
+  const [passkeyCheck, setPasskeyCheck] = useState<PasskeyCheck | null>(null);
   useEffect(() => {
     let cancelled = false;
     setSignerCheck("checking");
+    setPasskeyCheck(null);
+    void checkPasskeys(chain).then((result) => {
+      if (!cancelled) setPasskeyCheck(result);
+    });
     checkSigners(chain, fetchProof)
       .catch(() => "failed" as const)
       .then((result) => {
@@ -36,7 +42,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
     ? chain.events.some((e) => e.document_hash === uploadedHash)
     : null;
 
-  const status = !chain.chain_intact || signerCheck === "mismatch"
+  const status = !chain.chain_intact || signerCheck === "mismatch" || passkeyCheck === "invalid"
     ? "tampered"
     : hashMatch === false
       ? "not-found"
@@ -73,6 +79,9 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
             </div>
             {signerCheck && signerCheck !== "mismatch" && (
               <p className="text-sm text-text-dim mt-3">{SIGNER_CHECK_TEXT[signerCheck]}</p>
+            )}
+            {passkeyCheck && passkeyCheck !== "invalid" && (
+              <p className="text-sm text-text-dim mt-2">{PASSKEY_CHECK_TEXT[passkeyCheck]}</p>
             )}
           </section>
         ) : (
@@ -130,6 +139,13 @@ const SIGNER_CHECK_TEXT: Record<Exclude<SignerCheck, "mismatch"> | "checking" | 
   "not-covered":
     "This was signed before signer details were locked to the chain. The document is covered; the name and email are not.",
   failed: "Couldn't check the signer details against the chain. Reload to try again.",
+};
+
+const PASSKEY_CHECK_TEXT: Record<Exclude<PasskeyCheck, "invalid">, string> = {
+  valid:
+    "The passkey signature is valid and covers this document and the name shown. It doesn't prove who owns the passkey.",
+  unavailable:
+    "The passkey signature can't be checked. It was made before Assent saved what's needed to check one.",
 };
 
 function StatusBanner({

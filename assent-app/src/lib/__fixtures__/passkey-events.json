@@ -1,0 +1,262 @@
+[
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETbHbsa0VBvWhposw09rvwTyngDsIkhOqpXj44T7Jt3lc6tOGHCjz7e0lxNAutYsZ1PJgE/LiamlXN8vqlG2t3A==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIQDDmCaqhRilfrDX0VGvyI7dHTHrcugtjad/mklwELEkYAIgbTsBlMQWSJuJUfoVoY9pfvva04ohuUJiKe9yscm34qY="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAENALX51vpjctuihJCuCaAAk8VPkJOGb370NjGdG8T043GGnLyeFNtNeIH0ArU5adcOeEM8zlOOCVYCE9Vet5vVA==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIQCQ1Mxwh02GeRyA5ToX3kdRdryYTukCMnAbnIdhI5iBWAIgYb4Ch5C89K4sWSf46EO7FJsN6RcCpQ6OV4X3l+Xwq5s="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEamly27C3lFqf2RrTYI1X6Q5EmtQqkr34BGe8OPbhmQG1aQsaIreTbQdo2VB+BfVNz+eeGiLehNMs8g4c4Q/ASw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIHwfLyl2qU9+0rVIEqOf/AaZz8V62wgVZO2h2HGy6WkFAiEA/L9nitSB2Jz8tsHn/IJpZBOk0Pvc3kNhPa7/Gnb3IXU="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdb2ZO1gycoetVhEzQa4g57ePP8I6WPFYVeSXske5O9vwkEASn1d9o+R52J8qdpmJ2mg9ExilRxm0xEQpMQ2GWw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIQCggDuT+m4HqrCigkwfEag9TyK+vS6mBGaUrYk4nwfw6AIgIyNnt+03ZDuds0Y3kVcoCL8j0Bpik+DXSVSdsgkEluc="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjiFV/JU9fzuT3UVD+dFOmNxkneLnXPPfe4lIbUnv79LQc43MSp02iUTnUGJJOuDxzH4nTJx3LeplHzya0Cdzsw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEQCIHZiRVMGvt8jS96X+yK0TYQ3+1Y7UkIiIeJfuOicSh5QAiB6r+ihs5bspZYODjKjqDjTXZB0bXl9KzLFjZKHkNVLfg=="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3Lw9GioHP8TpXv93gjpEY3w4Y7t3Ow22LukVrL799H/MEafJyd4RxgtA99CI23aqjrv+r1IfRFjhkAplklt6zw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIBK2B1nSdtAQj61TGmSSir36JSM8K6E2b1Fqwqv640CHAiEAyfgdcwyxtu7NYArkSlMdeqqxj2uEfdWIpdeLEo7ln+A="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEWGBFiVdLep+ykTBBHl3txuFx4MVjoX2pRmEDgPZwLKkOGYgxCxZJrn04TaYsqZ4zgK6pQonOGDEb3ZYLLKwc6g==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIGS9M7U61jaSuJiPZbeC4eW+exg1z4QMzphuZwMo3j+EAiEAkd3gRLq+KtJ/6UkHci9Dd/rlF3uzfMOIrFY+8OGMmoM="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvlb1Qls8Id2bicAyiszIVsMSzKkNYrAj5AEGCnvCVllb8sG+NH1D9UOszhyxXa9vUrB5o1XmJO3QqekGOVB0Jg==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEYCIQDR98SMdMK9QuxFi1hJ950aejwGlg4kHzbslgk7lkM0XgIhAIJS3ZVXRLg2ZKWLOzxyk45/hJPYLCmZvq1aTBT5H7aS"
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpi4gAyK7H9Poz2Vg0dg/NlSUQgHwFiTOwJHD0/3PlbIXe94S/t8M4k20Ub0AzgK47eXhUPIa4+xwXe75Vg8fzA==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIAJAKXdYD3M1gdPDnl7t6wGNspO7uAeZcQDiEGugf5fzAiEAhLg4r3oJLzxNnghnrlcbnaZwMyAFxWruZa4FTIqWOOE="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBcoSnNaR3IqQ2knQDqMN6A/8NRKyLdhxJGu66kr+vQiyipnB3rswMaxa64qx4D7UEzt7RW2dYKtRCcG56VTMKw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIQCe2NtHtNEIcE+PxyuI771YtSHUPnIaN3n6m3VlnErc+gIgUcgdY1vit6n+DN5MzxZhlcyQnl1rKdbuWdTdFX9r9vs="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE19veYAbKN8pQ6mknwLIRdY+LqfDAf8Ef/fq5kZ9Q7Zkfsie+oNVHWKg+Oxqm8plKXvcWCTiVLpBKlar88EOnmg==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIALTEQNQsQHCbKmkhFKA9pN8dYo9UJVautelYnOQdrrZAiEA9GdNAnNVJvyuaNRCIHNEGL5dAiEn3P71DNoSjbdkJcQ="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7E1SGTIfb+g5bMx7bZWzmTfdgLYKAOfIa9Gk5PP3MhcKPhWKgqxYng4tzj6gRmYgx7yguwKTt+WO1GYoPevATw==",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "MEUCIAqeDsoHdZvjoTQ5luJizp4RkmApTHd0ccMSrWUN42NSAiEAnDE8Uq6BfYs4htkuxINoX0DLqHamp/Oq4bLje7Mv0tY="
+   }
+  }
+ },
+ {
+  "document_id": "doc_passkey",
+  "event_type": "signed",
+  "event_index": 1,
+  "document_hash": "abababababababababababababababababababababababababababababababab",
+  "parent_hash": "abababababababababababababababababababababababababababababababab",
+  "signer": {
+   "method": "webauthn",
+   "credential_id": "Y3JlZA==",
+   "name": "Zoë Ruiz",
+   "email": "zoe@example.com",
+   "passkey": {
+    "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":\"doc_passkey\",\"document_hash\":\"abababababababababababababababababababababababababababababababab\",\"name\":\"Zoë Ruiz\",\"email\":\"zoe@example.com\"}",
+    "public_key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAoYjgpSdEs3SWqt3Po5gaI5TKNaYu5jXJ1sayUvJyctwq9kke6DQcFvLbnwOUJL6aYPBKMetmHqh/1u3YJt05ubWtoEjmnW2Ju81l9w3L0pzCUNcD8DkHLKQ61ShkkI4QxG7brRoQh0e2d785d+LgOfP2QHXEXFqF5uAi6ySDeamYfDmp20VqjhZhCVLMYrVWarblDlmNIV/XsRi13dZq/zY/gRvMnSNhqEK3jv5drxZWXR+RkQt9A+OptdG7bozc6lwRX2iX2FLAYxIE6cftuHpc26reenz7qbxf37mxGS5Y2C1yO0+ky3ynVddKeVVRrwZdo1iTKO7BmQurBsq5pQIDAQAB",
+    "client_data_json": "eyJ0eXBlIjogIndlYmF1dGhuLmdldCIsICJjaGFsbGVuZ2UiOiAiWHd6bU56bDh5OGw4eVRsZ0UxWXhBMk1lMmF5QnkwbTM3QWNVN24yWm9TOCIsICJvcmlnaW4iOiAiaHR0cHM6Ly9hc3NlbnQudG8iLCAiY3Jvc3NPcmlnaW4iOiBmYWxzZX0=",
+    "authenticator_data": "fdmCdF/qHmlflqn0H3t0IBZxtK8SvnaLv8UXZITCfoYFAAAAAQ==",
+    "signature": "HT/CaxxE0cq1Djbzd3I6AiX9cbntQ14OV6Q+mNQFWhiPYCcSd+rYygJwlX3vZYZ43fxkdQ/CczZQhLOU+qpmvIs3kN8ZUEOJcp09gsavn0Rubh1LF9XGToeYihQtP/nCWN7CQJN7EhEhV1XthR66at0Ms5KufFMlUsMBL+TEGlOJO7L7W6bDArQe+mIoH1le8SBN0RvmqMyl3kQc8BcV66XVc4a+Z/5tS1UjJP4m6s4mNkJiHhtr7u+9LIusbbYixeVQxSsMRVuDXE1hCUMEQwvWqMXljk2Drl6gzDYBSkjJLH9lmuPbRJsBuaXKP+qdxB6JrxjY/B+fYuleTrq7dw=="
+   }
+  }
+ }
+]

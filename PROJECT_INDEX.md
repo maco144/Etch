@@ -58,6 +58,7 @@ etch/
 │   ├── test_assent_agent.py       # Assent agent/MCP: e2e recipient replay, status, fetch, proof check
 │   ├── test_payload_binding.py    # payload_json stored on every write; backfill recovers it byte for byte
 │   ├── test_dooh.py               # DOOH SDK: unit + integration + e2e
+│   ├── test_passkey.py            # Passkey signatures: tampering, junk, stamp + fetch; shares a fixture with TS
 │   ├── test_plc_approval.py       # examples/plc_approval: no signature, no write; tampering caught
 │   ├── test_glyph.py              # Shortcode encode/decode, checksum, sigil render
 │   ├── test_watermark.py          # Payload framing, sync, spread-spectrum layer

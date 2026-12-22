@@ -38,7 +38,8 @@ import {
   type SignatureFieldValue,
   type TextFieldValue,
 } from "../lib/pdf";
-import { signWithPasskey, type CapturedSignature } from "../lib/signatures";
+import { buildStatement } from "../lib/passkey";
+import { signWithPasskey, type CapturedSignature, type Passkey } from "../lib/signatures";
 
 type PlacementMode = "signature" | "text" | "checkbox";
 
@@ -90,7 +91,7 @@ export default function Sign() {
   const [pagesByNumber, setPagesByNumber] = useState<Map<number, RenderedPage>>(new Map());
   const [signatureFields, setSignatureFields] = useState<SignatureFieldValue[]>([]);
   const [signingFieldId, setSigningFieldId] = useState<string | null>(null);
-  const credentialIdRef = useRef<string | null>(null);
+  const passkeyRef = useRef<Passkey | null>(null);
   const [textFields, setTextFields] = useState<TextFieldValue[]>([]);
   const [checkboxes, setCheckboxes] = useState<CheckboxFieldValue[]>([]);
   const [detection, setDetection] = useState<DetectionSummary | null>(null);
@@ -545,18 +546,23 @@ export default function Sign() {
   const startPasskeySignature = async (fieldId: string) => {
     const target = signatureFields.find((f) => f.id === fieldId);
     if (!target || target.signed) return;
-    if (!originalHashRef.current) return;
+    if (!lastHashRef.current) return;
     setError(null);
     setSigningFieldId(fieldId);
     setBusyMsg("Waiting for your authenticator…");
     try {
       const sig = await signWithPasskey({
-        documentHashHex: originalHashRef.current,
+        statement: buildStatement({
+          documentId,
+          documentHash: lastHashRef.current,
+          name: stage.signer.name || undefined,
+          email: stage.signer.email || undefined,
+        }),
         userEmail: stage.signer.email || undefined,
         userName: stage.signer.name || undefined,
-        existingCredentialIdB64: credentialIdRef.current ?? undefined,
+        existing: passkeyRef.current ?? undefined,
       });
-      credentialIdRef.current = sig.credentialId;
+      passkeyRef.current = sig.passkey;
       await signOneField(fieldId, sig);
     } catch (err) {
       setBusyMsg(null);
@@ -586,9 +592,8 @@ export default function Sign() {
           location: target,
           signer: {
             method: sig.mode,
-            credential_id: sig.mode === "webauthn" ? sig.credentialId : undefined,
-            attestation:
-              sig.mode === "webauthn" ? sig.signature ?? undefined : undefined,
+            credential_id: sig.mode === "webauthn" ? sig.passkey.credentialId : undefined,
+            passkey: sig.mode === "webauthn" ? sig.proof : undefined,
             email: stage.signer.email || undefined,
             name: stage.signer.name || undefined,
           },

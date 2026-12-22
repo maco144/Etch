@@ -10,9 +10,20 @@ export type AssentEventType =
   | "countersigned"
   | "finalized";
 
+/** Everything needed to check a passkey signature later. See lib/passkey.ts. */
+export interface PasskeyProof {
+  statement: string;
+  public_key: string;
+  client_data_json: string;
+  authenticator_data: string;
+  signature: string;
+}
+
 export interface SignerInfo {
   method: "webauthn" | "drawn";
   credential_id?: string;
+  passkey?: PasskeyProof;
+  /** Only on old records: a bare signature, without the key or data needed to check it. */
   attestation?: string;
   email?: string;
   name?: string;

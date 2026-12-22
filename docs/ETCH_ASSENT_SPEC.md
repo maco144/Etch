@@ -79,7 +79,7 @@ Same static bundle served from both. Marketing copy differs per entry point; cor
 3. User clicks to place a signature field on a page
 4. User clicks Sign → chooses **Draw** or **Passkey**
    - Draw: canvas capture → PNG
-   - Passkey: WebAuthn signs the document hash with platform authenticator (Touch ID, Windows Hello, YubiKey)
+   - Passkey: WebAuthn signs a statement naming the document and signer with platform authenticator (Touch ID, Windows Hello, YubiKey)
 5. Steps 3–4 repeat for as many signature and text fields as the document needs.
    Every placed field can be dragged and resized before it is filled
 6. User reviews the assembled document at the **review** gate, then finalizes
@@ -189,7 +189,13 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
   "signer": {
     "method": "webauthn",
     "credential_id": "b64...",
-    "attestation": "b64...",
+    "passkey": {
+      "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":...,\"document_hash\":...,\"name\":...,\"email\":...}",
+      "public_key": "b64 SPKI",
+      "client_data_json": "b64...",
+      "authenticator_data": "b64...",
+      "signature": "b64..."
+    },
     "email": "alice@example.com",
     "name": "Alice Smith"
   },
@@ -230,9 +236,14 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
   left out and no endpoint returns it. Records written before this was added commit only to the PDF
   hash and document id; their proofs return `event_json: null`
 - **What that does not prove.** The signer types their own name and email. The chain proves what was
-  entered and that it hasn't changed, not that it was true. A passkey signature can't be checked
-  either: the Sign page keeps the credential id and signature but not the public key,
-  `clientDataJSON` or `authenticatorData` needed to verify it
+  entered and that it hasn't changed, not that it was true
+- `signer.passkey` — everything needed to check a passkey signature. The device signs SHA-256 of
+  `statement`, which names the document id, the PDF hash and the name and email shown, so the
+  signature can't be moved to another document or name. ES256 and RS256. The server rejects one that
+  doesn't verify (422), and `fetch_signed` (`etch/passkey.py`) and the Verify page
+  (`lib/passkey.ts`) check it again themselves. It proves the holder of that key signed. It doesn't
+  prove who they are, or that the key is in hardware: Assent asks for no attestation, and makes a new
+  passkey for each document. Older records hold a bare signature in `attestation` that can't be checked
 - `timestamp` — client-provided; Etch server records its own `server_timestamp` independently (trust the later one)
 
 ### Chain invariants
@@ -428,7 +439,7 @@ etch.locker {
   - Compute SHA-256 of original PDF bytes (`hash.ts`)
   - `navigator.credentials.create({ publicKey: { challenge: hashBytes, ... } })` first time
   - `navigator.credentials.get()` for subsequent signs
-  - Store credential ID, attestation in record payload
+  - Store credential ID and the full passkey proof in the record payload
 - [x] `pdf.ts`:
   - Flatten signature PNG via `pdf-lib`
   - Embed receipt ID in PDF metadata (`setSubject` or custom keyword)

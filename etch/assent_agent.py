@@ -35,6 +35,8 @@ import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
+from .passkey import PasskeyError, verify_passkey
+
 DEFAULT_BASE_URL = "https://assent.to"
 IV_LENGTH = 12  # matches assent-app/src/lib/crypto.ts
 MAX_PLAINTEXT_BYTES = 10 * 1024 * 1024  # matches Send.tsx; the server allows 15 MB of ciphertext
@@ -406,8 +408,8 @@ def _iso(ts: float) -> str:
 def _signer_summary(signer: dict[str, Any] | None) -> dict[str, Any] | None:
     if not signer:
         return None
-    # The WebAuthn attestation blob is kilobytes of base64 and means nothing to an agent; the
-    # credential id is enough to tell two passkeys apart. Name and email are typed by the signer.
+    # The passkey proof is kilobytes of base64 and means nothing to an agent; fetch_signed checks it and
+    # reports the result, and the credential id is enough to tell two passkeys apart. Name and email are typed by the signer.
     out = {k: signer[k] for k in ("method", "name", "email", "credential_id") if signer.get(k)}
     return out or None
 
@@ -562,6 +564,20 @@ def check_event(proof: dict[str, Any], receipt: dict[str, Any]) -> bool | None:
     return all(event.get(k) == receipt.get(k) for k in _EVENT_FIELDS)
 
 
+def _passkey_summary(event: dict[str, Any]) -> dict[str, Any] | None:
+    """None for a drawn signature. Raises if a passkey signature is present and wrong."""
+    signer = event.get("signer") or {}
+    if "passkey" not in signer:
+        if signer.get("method") != "webauthn":
+            return None
+        return {"verified": False, "why": "made before Assent saved what is needed to check it"}
+    try:
+        result = verify_passkey(event)
+    except PasskeyError as exc:
+        raise AssentError(f"passkey check failed for {event['id']}: {exc}. Do not rely on this signature.") from exc
+    return {"verified": True, **asdict(result)}
+
+
 async def _get_proof(client: httpx.AsyncClient, api_url: str, event: dict[str, Any], document_id: str) -> tuple[
         dict[str, Any], dict[str, Any]]:
     """An event's raw proof and the result of checking it locally."""
@@ -619,6 +635,7 @@ async def fetch_signed(
                 raise AssentError(f"the signer details Etch returned for {event['id']} do not match the chain. "
                                   "Do not rely on this signature.")
             signature["signer_on_chain"] = bool(on_chain)
+            signature["passkey"] = _passkey_summary(event)
     finally:
         if owns:
             await client.aclose()

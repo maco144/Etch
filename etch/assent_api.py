@@ -40,6 +40,7 @@ from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_p
 from .chain_manager import get_chain_manager
 from .db import get_session
 from .models import Namespace, RecordEntry, generate_record_id
+from .passkey import PasskeyError, verify_passkey
 
 logger = logging.getLogger(__name__)
 
@@ -331,6 +332,14 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
     raw = event.model_dump_json()
     if len(raw.encode()) > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="event payload too large")
+
+    # A passkey signature that doesn't verify must never reach a chain that can't be corrected. Events with
+    # method "webauthn" and no `passkey` still pass: tabs opened before this shipped send those.
+    if event.signer and "passkey" in event.signer:
+        try:
+            verify_passkey(event.model_dump())
+        except PasskeyError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     ip = _client_ip(request)
     starts_document = event.event_index == 0

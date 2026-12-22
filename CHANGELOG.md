@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Passkey signatures can be checked.** Assent kept the signature but dropped the public key and signed
+  data, so nobody could verify one. It also covered only the PDF hash, not the name. The passkey now
+  signs a statement naming the document, its hash and the signer, and everything needed to check it is
+  stored in `signer.passkey`. The server refuses one that doesn't verify; `fetch_signed` and the Verify
+  page check it independently. Older passkey signatures are reported as uncheckable.
 - **Assent proofs now cover who signed.** The chain committed to the PDF's hash but not to the signer,
   event type or position, so whoever ran the database could change a name and every proof still passed.
   Each event's payload now carries `event_sha256`, and proofs return its preimage as `event_json`
