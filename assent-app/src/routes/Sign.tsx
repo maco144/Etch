@@ -535,6 +535,11 @@ export default function Sign() {
     stage.signer.email || stage.signer.name || "Anonymous signer";
 
   const startDrawnSignature = (fieldId: string) => {
+    // Tapping the box on the page lands here too. A drawing can't approve anything for a registered approver.
+    if (approver) {
+      void startPasskeySignature(fieldId);
+      return;
+    }
     const target = signatureFields.find((f) => f.id === fieldId);
     if (!target || target.signed) return;
     setError(null);

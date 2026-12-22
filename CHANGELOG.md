@@ -31,6 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Tapping the signature box asks a registered approver for their passkey.** It opened the drawing pad, and
+  the drawn signature was then refused.
 - **Assent documents fit phone screens.** Pages were always drawn at desktop width and ran off the side.
 - **Passkey signatures can be checked.** Assent kept the signature but dropped the public key and signed
   data, so nobody could verify one. It also covered only the PDF hash, not the name. The passkey now
