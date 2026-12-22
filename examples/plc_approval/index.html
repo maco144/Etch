@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Signed setpoint changes</title>
+<style>
+  :root { --paper:#FFFBF7; --ink:#10192B; --navy:#1E3A8A; --mist:#DCE6F2; --rust:#9A3A1F; --stone:#6C6660;
+          --face: Bahnschrift, "DIN Alternate", "Barlow", "Roboto", "Segoe UI", sans-serif; }
+  * { box-sizing:border-box; margin:0 }
+  [hidden] { display:none !important }
+  body { background:var(--paper); color:var(--ink); font:400 17px/1.5 var(--face); padding:28px clamp(18px,4vw,56px) 56px;
+         max-width:1480px; margin:auto; font-variant-numeric:tabular-nums }
+  h1 { font-size:clamp(28px,3.4vw,46px); line-height:1.1; font-weight:600; letter-spacing:-.01em }
+  h2 { font-size:21px; font-weight:600; line-height:1.25 }
+  .lede { color:var(--stone); margin-top:8px; max-width:72ch }
+  button, .sign { font:600 16px/1.2 var(--face); padding:12px 18px; border-radius:4px; border:2px solid var(--navy);
+         background:transparent; color:var(--navy); cursor:pointer; text-decoration:none; display:inline-block }
+  button.main, .sign { background:var(--navy); color:var(--paper) }
+  button:hover:not(:disabled) { background:var(--mist) } button.main:hover:not(:disabled), .sign:hover { background:var(--ink) }
+  button.warn { border-color:var(--rust); color:var(--rust) } button.warn:hover:not(:disabled) { background:#f4e4dc }
+  button:disabled { opacity:.38; cursor:default }
+  :focus-visible { outline:3px solid var(--rust); outline-offset:3px }
+
+  .oven { background:var(--ink); color:var(--paper); margin-top:26px; border-radius:6px; padding:22px 26px 14px }
+  .oven header { display:flex; flex-wrap:wrap; gap:8px 48px; align-items:flex-end }
+  .oven header p { color:#b9c4d8 } .oven header .where { margin-right:auto }
+  .oven header b { display:block; font-size:44px; line-height:1; font-weight:600; color:var(--paper) }
+  svg.chart { width:100%; height:270px; display:block; margin-top:10px }
+  .chart text { font:15px var(--face); fill:#b9c4d8 } .chart .grid { stroke:#2b3954 }
+  .chart .actual { fill:none; stroke:#8fb0ec; stroke-width:2.5 } .chart .set { fill:none; stroke:var(--paper); stroke-width:2.5 }
+  .chart .mark { stroke-width:2; stroke-dasharray:3 5; stroke:#8fb0ec } .chart .mark.bad { stroke:#ff9a78 }
+  .chart .name { fill:var(--paper); font-weight:600 } .chart .name.bad { fill:#ff9a78 }
+
+  .work { display:grid; grid-template-columns:minmax(0,1.05fr) minmax(0,1fr); gap:28px 52px; margin-top:32px }
+  .step { font-size:clamp(28px,3vw,40px); font-weight:600; line-height:1.15; margin:8px 0 10px }
+  .why { max-width:62ch } .status { margin:16px 0; font-weight:600 } .status.bad { color:var(--rust) }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:16px }
+  .qr { width:190px; background:#fff; padding:8px; border:1px solid var(--mist) } .qr svg { width:100%; height:auto; display:block }
+  ol { list-style:none; padding:0; margin-top:10px; max-height:372px; overflow:auto }
+  ol li { display:grid; grid-template-columns:78px 1fr; gap:14px; padding:9px 0; border-top:1px solid var(--mist) }
+  ol time { color:var(--stone) } ol li.bad { color:var(--rust); font-weight:600 } ol li.good { color:var(--navy); font-weight:600 }
+
+  .check { margin-top:36px; background:var(--mist); border-radius:6px; padding:24px 26px }
+  .check p { max-width:78ch } #result { margin-top:16px; min-height:54px } #result b { font-size:21px }
+  #result.ok b { color:var(--navy) } #result.bad b { color:var(--rust) }
+  code { font:14px/1.5 ui-monospace, Consolas, monospace; overflow-wrap:anywhere }
+  .check a { color:var(--navy); font-weight:600 }
+  footer { margin-top:26px; color:var(--stone); font-size:15px; max-width:95ch }
+  @media (max-width:860px) { .work { grid-template-columns:1fr } .oven { padding:18px 16px 10px } }
+</style>
+
+<h1>The agent proposes. A person signs. Then the oven moves.</h1>
+<p class="lede">The gateway holds every setpoint change until someone signs for it, and keeps evidence that anyone can check without trusting the gateway.</p>
+
+<section class="oven" aria-label="Oven temperature">
+  <header>
+    <div class="where"><h2>Curing oven, line 3, zone 2</h2><p>Allowed range 340 to 390 °F</p></div>
+    <p>Setpoint <b id="set">–</b></p><p>Actual <b id="act">–</b></p>
+  </header>
+  <svg class="chart" id="chart" role="img" aria-label="Setpoint and actual temperature over the last three minutes"></svg>
+</section>
+
+<div class="work">
+  <section aria-live="polite">
+    <h2 id="who">Proposed change</h2>
+    <p class="step" id="step"></p><p class="why" id="why"></p>
+    <p class="status" id="status"></p>
+    <div class="row" id="qr"></div>
+    <div class="row">
+      <a class="sign" id="sign" target="_blank" rel="noopener" hidden>Open and sign</a>
+      <button class="main" id="propose">Let the agent propose a change</button>
+      <button id="reject">Reject it</button>
+    </div>
+    <div class="row">
+      <span>Try to get around it:</span>
+      <button class="warn" id="jump">Have the agent write anyway</button>
+      <button class="warn" id="bypass">Change it at the panel</button>
+    </div>
+    <p class="status bad" id="error" role="alert"></p>
+    <p class="status bad" id="problem" role="alert"></p>
+  </section>
+  <section><h2>Evidence log</h2><ol id="log"></ol></section>
+</div>
+
+<section class="check">
+  <h2>Check the evidence</h2>
+  <p>Each record is signed and chained to the one before it. The code below is the chain root, which sums up everything so far. Give it to someone outside the plant and the log can no longer be rewritten without them noticing.</p>
+  <p style="margin-top:10px"><code id="root"></code></p>
+  <div class="row">
+    <button class="main" data-check="">Check the log</button>
+    <button class="warn" data-check="edit">Edit one number, then check</button>
+    <button class="warn" data-check="delete">Delete the newest record, then check</button>
+    <a href="/demo/evidence.json">Download evidence.json</a>
+  </div>
+  <div id="result" role="status"></div>
+</section>
+
+<footer id="foot"></footer>
+
+<script>
+const $ = id => document.getElementById(id), deg = n => `${+n.toFixed(1)} °F`;
+const clock = ts => new Date(ts * 1000).toLocaleTimeString([], {hour12:false});
+const signer = s => (s && (s.name || s.email)) || "Someone with the link";
+const LINES = {
+  baseline: r => `Gateway started with the setpoint at ${deg(r.setpoint)}`,
+  proposal: r => `Agent proposed ${deg(r.before)} to ${deg(r.after)}`,
+  approval_requested: () => "Sent to a person to sign",
+  approved: r => `${signer(r.signer)} signed for ${deg(r.will_write)}`,
+  written: r => `Gateway wrote ${deg(r.after)} and read it back`,
+  rejected: () => "Rejected. Nothing was written",
+  expired: () => "Nobody signed in time. Nothing was written",
+  refused: r => `Gateway refused: ${r.why}`,
+  unapproved_change: r => `Unapproved change: ${deg(r.before)} to ${deg(r.after)}, not made by the gateway`,
+};
+const TONE = {approved:"good", written:"good", refused:"bad", unapproved_change:"bad"};
+const el = (tag, attrs, text) => { const e = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]); if (text) e.textContent = text; return e; };
+
+function draw(s) {
+  const svg = $("chart"), W = svg.clientWidth, H = 270, L = 44, B = 26, T = 34;
+  const end = s.history.at(-1)[0], span = Math.min(s.window, Math.max(60, end - s.history[0][0])), start = end - span;
+  const values = s.history.flatMap(h => [h[1], h[2]]);
+  const lo = Math.min(355, ...values) - 4, hi = Math.max(385, ...values) + 4;
+  const x = t => L + (t - start) / span * (W - L - 12), y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.replaceChildren();
+  for (let v = Math.ceil(lo / 10) * 10; v < hi; v += 10) {
+    svg.append(el("line", {class:"grid", x1:L, x2:W-12, y1:y(v), y2:y(v)}), el("text", {x:4, y:y(v)+5}, v)); }
+  for (const m of [2, 1]) if (m * 60 <= span)
+    svg.append(el("text", {x:x(end - m*60), y:H-5, "text-anchor":span - m*60 < 12 ? "start" : "middle"}, `${m} min ago`));
+  svg.append(el("text", {x:W-12, y:H-5, "text-anchor":"end"}, "now"));
+  let lastSigner = null, lastX = -999, row = 0;
+  for (const r of s.records) {
+    if (r.kind === "approved") lastSigner = signer(r.signer);
+    if (!["written", "unapproved_change"].includes(r.kind) || r.ts < start) continue;
+    const bad = r.kind !== "written" ? " bad" : "", label = bad ? "Unapproved" : W < 600 ? "Signed" : `Signed by ${lastSigner}`, px = x(r.ts);
+    row = px - lastX < 170 ? 1 - row : 0; lastX = px;
+    const right = px > W - (W < 600 ? 95 : 180);
+    svg.append(el("line", {class:"mark"+bad, x1:px, x2:px, y1:6, y2:H-B}),
+      el("text", {class:"name"+bad, x:px + (right ? -8 : 8), y:18 + row*18, "text-anchor":right ? "end" : "start"}, label));
+  }
+  const pts = s.history.filter(h => h[0] >= start);
+  svg.append(el("polyline", {class:"actual", points:pts.map(h => `${x(h[0])},${y(h[2])}`).join(" ")}));
+  svg.append(el("path", {class:"set", d:pts.map((h, i) => i ? `H${x(h[0])}V${y(h[1])}` : `M${x(h[0])},${y(h[1])}`).join("")}));
+}
+
+const PROGRESS = {sent:"Waiting for a signature.", opened:"The document is open. Waiting for a signature.",
+  signing:"Signing now.", finalized:"Signed. Checking the signature before writing."};
+let qrFor = null, logged = -1;
+function render(s) {
+  if (!s.history.length) return;
+  const [, set, act] = s.history.at(-1), c = s.change, waiting = c && c.state === "waiting";
+  $("set").textContent = deg(set); $("act").textContent = deg(act); draw(s);
+  $("step").textContent = c ? `${deg(c.before)} to ${deg(c.after)}` : "Nothing proposed yet";
+  $("why").textContent = c ? c.reason : "The agent watches adhesion test results and suggests setpoint changes. It has no way to write them itself.";
+  const states = {waiting:PROGRESS[c?.progress], writing:PROGRESS.finalized, rejected:"Rejected. The oven did not change.",
+    written:c && `${signer(c.signer)} signed, and the gateway wrote ${deg(c.after)}.`,
+    expired:"Nobody signed in time. The oven did not change.", refused:c?.note && `Not approved for writing: ${c.note}.`};
+  $("status").textContent = c ? states[c.state] : "";
+  $("status").className = "status" + (c && ["rejected","expired","refused"].includes(c.state) ? " bad" : "");
+  $("sign").hidden = !waiting || !!c.qr; if (waiting) $("sign").href = c.sign_url;
+  if (qrFor !== (waiting && c.id)) { qrFor = waiting && c.id;
+    $("qr").innerHTML = waiting && c.qr ? `<div class="qr">${c.qr}</div><p>Scan to open the document<br>and sign on your phone.</p>` : ""; }
+  $("propose").hidden = waiting || c?.state === "writing"; $("propose").textContent = c ? "Let the agent propose the next change" : "Let the agent propose a change";
+  $("reject").hidden = $("jump").hidden = !waiting;
+  if (logged !== s.records.length) { logged = s.records.length;
+    $("log").replaceChildren(...s.records.slice().reverse().map(r => { const li = document.createElement("li");
+      li.className = TONE[r.kind] || ""; const t = document.createElement("time"), d = document.createElement("span");
+      t.textContent = clock(r.ts); d.textContent = LINES[r.kind](r); li.append(t, d); return li; })); }
+  $("root").textContent = s.root; $("problem").textContent = s.problem || "";
+  $("foot").textContent = "The oven is simulated and the agent is a script. The Modbus writes, signature, encryption and chain are real. " +
+    (s.remote ? `Documents are signed at ${new URL(s.remote).host}, which holds only encrypted copies. ` : "Everything runs on this computer. ") +
+    "The signer's name is typed by the signer, not verified.";
+}
+
+async function call(path) {
+  const r = await fetch(path, {method:"POST"}), body = await r.json().catch(() => null);
+  $("error").textContent = r.ok ? "" : `Refused: ${body?.detail || r.statusText}.`;
+  tick(); return r.ok ? body : null;
+}
+for (const id of ["propose", "reject", "jump", "bypass"]) $(id).onclick = async e => {
+  e.target.disabled = true; try { await call(`/demo/${id}`) } finally { e.target.disabled = false } };
+for (const b of document.querySelectorAll("[data-check]")) b.onclick = async () => {
+  const r = await call(`/demo/verify?tamper=${b.dataset.check}`); if (!r) return;
+  const box = $("result"), head = document.createElement("b"), p = document.createElement("p");
+  box.className = r.ok ? "ok" : "bad";
+  head.textContent = r.ok ? `${r.count} records, unaltered and in order` : `${r.did ? r.did + ". " : ""}The check caught it.`;
+  if (!r.ok && !r.did) head.textContent = "This log fails the check";
+  p.textContent = r.ok ? `${r.approved} signed ${r.approved === 1 ? "change" : "changes"}, ${r.unapproved} unapproved.`
+    : r.problems[0][0].toUpperCase() + r.problems[0].slice(1) + ".";
+  box.replaceChildren(head, p); };
+async function tick() { try { render(await (await fetch("/demo/state")).json()) } catch (e) { console.error(e) } }
+tick(); setInterval(tick, 500);
+</script>
+</html>

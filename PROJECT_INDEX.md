@@ -58,6 +58,7 @@ etch/
 │   ├── test_assent_agent.py       # Assent agent/MCP: e2e recipient replay, status, fetch, proof check
 │   ├── test_payload_binding.py    # payload_json stored on every write; backfill recovers it byte for byte
 │   ├── test_dooh.py               # DOOH SDK: unit + integration + e2e
+│   ├── test_plc_approval.py       # examples/plc_approval: no signature, no write; tampering caught
 │   ├── test_glyph.py              # Shortcode encode/decode, checksum, sigil render
 │   ├── test_watermark.py          # Payload framing, sync, spread-spectrum layer
 │   ├── test_watermark_api.py      # Embed/extract endpoint tests
@@ -71,7 +72,9 @@ etch/
 │   └── _private/                  # Gitignored — outreach, pipeline, licensing
 ├── examples/
 │   ├── dooh_demo.py               # End-to-end: anchor N plays, query back, verify
-│   └── dooh_reference_player.py   # Drives a real Etch endpoint, writes bundles
+│   ├── dooh_reference_player.py   # Drives a real Etch endpoint, writes bundles
+│   └── plc_approval/              # Agent proposes a PLC setpoint, a person signs in Assent, gateway writes it
+│                                  #   plc.py (Modbus sim), gateway.py, verify.py (standalone), server.py + page
 ├── deploy/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)

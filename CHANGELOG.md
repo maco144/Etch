@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **PLC approval demo** (`examples/plc_approval`). An agent proposes a setpoint change, a person signs
+  it in Assent, and only then does a gateway write it to a simulated PLC over Modbus TCP. Every step is
+  signed and committed to Etch, including refusals and changes made behind the gateway's back. The
+  exported evidence is checked offline by a standalone script.
 - **Assent paper intake** (`/scan`). Photograph the pages of a pen-filled paper form and get one
   clean PDF to email back. The browser finds and straightens each page, flattens the lighting,
   removes yellow highlighter while keeping every ink colour, and flags highlighted spots that
