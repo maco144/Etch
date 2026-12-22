@@ -83,7 +83,8 @@ etch/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
-│   ├── index.html          # Landing page (dark theme, self-contained)
+│   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)
+│   ├── fonts/              # JetBrains Mono (OFL), self-hosted
 │   ├── approval/           # Replay of a recorded PLC approval run; verify.js mirrors examples/plc_approval/verify.py
 │   └── assent/             # Built React SPA (output of `vite build` in assent-app/)
 ├── .github/workflows/

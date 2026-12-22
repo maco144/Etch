@@ -2,926 +2,377 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Etch — Content Provenance on a Tamper-Evident Chain</title>
-<meta name="description" content="Register, verify, and prove content existed at a point in time. Sub-millisecond, privacy-preserving, independently verifiable.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Etch: proof of who approved what, and when</title>
+<meta name="description" content="Etch records approvals, documents and files on a hash chain. Change one letter later and every seal after it breaks. Anyone can check it without trusting us.">
+<meta name="theme-color" content="#070907">
+<link rel="canonical" href="https://etch.locker/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://etch.locker/">
+<meta property="og:title" content="An agent asks. A person signs. Every edit shows.">
+<meta property="og:description" content="Etch records approvals, documents and files on a hash chain. Change one letter and see it break.">
+<meta property="og:image" content="https://etch.locker/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23070907'/%3E%3Cpath d='M7 8h18M7 16h18' stroke='%2362e08c' stroke-width='4'/%3E%3Cpath d='M12 24h18' stroke='%23ffb84d' stroke-width='4'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/JetBrainsMono.woff2" as="font" type="font/woff2" crossorigin>
+<script>document.documentElement.classList.add("js")</script>
 <style>
+html, body { background: #070907; }
+@font-face { font-family: "JetBrains Mono"; src: url(/fonts/JetBrainsMono.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
 :root {
-  --bg: #0a0a0f;
-  --bg-surface: #12121a;
-  --bg-elevated: #1a1a26;
-  --border: #2a2a3a;
-  --text: #e4e4ef;
-  --text-dim: #8888a0;
-  --text-muted: #55556a;
-  --accent: #7c6aff;
-  --accent-dim: #5a4ad4;
-  --accent-glow: rgba(124, 106, 255, 0.15);
-  --green: #34d399;
-  --red: #f87171;
-  --mono: 'SF Mono', 'Cascadia Code', 'Fira Code', Consolas, monospace;
-  --sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif;
-  --max-w: 1100px;
+  --bg: #070907; --panel: #0d110e; --line: #243028; --fg: #dfe9e1; --dim: #97a69b;
+  --green: #62e08c; --amber: #ffb84d; --red: #ff6f61;
+  --ease: cubic-bezier(.22,1,.36,1); --nav: 56px;
 }
-
 * { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav) + 24px); -webkit-text-size-adjust: 100%; }
+body { font: 400 16px/1.65 "JetBrains Mono", ui-monospace, Consolas, monospace; color: var(--fg); font-variant-ligatures: none; -webkit-font-smoothing: antialiased; }
+::selection { background: var(--green); color: var(--bg); }
+a { color: var(--fg); text-decoration-color: var(--green); text-underline-offset: .28em; text-decoration-thickness: 1px; }
+a:hover { color: var(--green); }
+:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 0 48px; }
+h1, h2, h3 { font-weight: 500; text-wrap: balance; }
+h1 { font-size: clamp(2.1rem, 4.35vw, 3.9rem); line-height: 1.06; letter-spacing: -.055em; }
+h1 span { display: block; white-space: nowrap; }
+h2 { font-size: clamp(1.7rem, 3.3vw, 2.8rem); line-height: 1.12; letter-spacing: -.045em; }
+h3 { font-size: 1.05rem; line-height: 1.4; }
+p { color: var(--dim); max-width: 58ch; }
+p b { color: var(--fg); font-weight: 500; }
 
-html { scroll-behavior: smooth; }
+nav { position: sticky; top: 0; z-index: 10; background: var(--bg); border-bottom: 1px solid var(--line); }
+nav .wrap { height: var(--nav); display: flex; align-items: center; justify-content: space-between; }
+nav a { text-decoration: none; font-size: 14px; color: var(--dim); padding: 12px 0; }
+nav .logo { color: var(--fg); font-size: 18px; font-weight: 700; }
+nav .links { display: flex; gap: 32px; }
 
-body {
-  font-family: var(--sans);
-  background: var(--bg);
-  color: var(--text);
-  line-height: 1.6;
-  -webkit-font-smoothing: antialiased;
-}
+.btns { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 32px; }
+.btn { display: inline-block; padding: 13px 20px; border: 1px solid var(--line); text-decoration: none; font-weight: 500; font-size: 15px; line-height: 1.3; color: var(--fg);
+  background: linear-gradient(var(--green), var(--green)) no-repeat 0 100% / 100% 0; transition: background-size .35s var(--ease), color .2s; }
+.btn:hover { background-size: 100% 100%; color: var(--bg); }
+.btn.main { background-color: var(--green); border-color: var(--green); color: var(--bg); background-image: linear-gradient(var(--fg), var(--fg)); }
 
-a { color: var(--accent); text-decoration: none; }
-a:hover { text-decoration: underline; }
+/* the stage: words on the left scroll, the chain on the right stays put */
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 72px; }
+.hero { grid-column: 1; min-height: calc(100svh - var(--nav)); display: flex; flex-direction: column; justify-content: center; padding: 32px 0; }
+.hero p { margin-top: 28px; font-size: 1.06rem; max-width: 46ch; }
+.chainbox { grid-column: 2; grid-row: 1 / span 2; }
+.chain { position: sticky; top: var(--nav); min-height: calc(100svh - var(--nav)); display: flex; flex-direction: column; justify-content: center; padding: 24px 0; }
+.chapters { grid-column: 1; }
+.chap { min-height: 92svh; display: flex; flex-direction: column; justify-content: center; }
+.chap p { margin-top: 20px; max-width: 46ch; }
 
-.container { max-width: var(--max-w); margin: 0 auto; padding: 0 24px; }
+.rec { position: relative; display: grid; grid-template-columns: 1fr auto; gap: 2px 16px; padding: 13px 18px; background: var(--panel); border-left: 3px solid var(--green); margin-top: 6px;
+  transition: transform .5s var(--ease) var(--d, 0ms), border-color .2s linear var(--d, 0ms); }
+.rec .text { grid-column: 1 / -1; font-size: 15px; min-height: 26px; }
+.rec .seal, .rec .state { font-size: 12.5px; color: var(--dim); transition: color .2s linear var(--d, 0ms); }
+.rec .state { color: var(--green); }
+.rec.mine { background: #14170f; }
+.rec.mine label { grid-column: 1 / -1; font-size: 12.5px; color: var(--amber); }
+.rec input { width: 100%; font: inherit; font-size: 16px; color: var(--fg); background: none; border: 0; border-bottom: 1px dashed var(--amber); border-radius: 0; padding: 1px 0 3px; }
+.rec input:focus { outline: none; border-bottom-style: solid; box-shadow: 0 1px 0 var(--amber); }
+.rec.broken { border-color: var(--red); transform: translateX(22px); }
+.rec.broken .state, .rec.broken .seal { color: var(--red); }
+.rec.redone { border-color: var(--amber); }
+.rec.redone .state { color: var(--amber); }
+.codes { margin-top: 20px; font-size: 12.5px; line-height: 1.55; color: var(--dim); display: grid; grid-template-columns: 96px 1fr; gap: 6px 12px; }
+.codes dd { overflow-wrap: anywhere; color: var(--fg); }
+.codes .bad { color: var(--red); }
+#verdict { margin-top: 14px; font-size: 14px; color: var(--green); max-width: none; min-height: 3.3em; }
+#verdict.bad { color: var(--red); }
+.how { font-size: 12.5px; max-width: none; }
 
-/* ── Nav ── */
-nav {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
-  background: rgba(10, 10, 15, 0.85);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--border);
-}
-nav .container {
-  display: flex; align-items: center; justify-content: space-between;
-  height: 56px;
-}
-.nav-logo {
-  font-family: var(--mono); font-size: 1.1rem; font-weight: 700;
-  color: var(--text); letter-spacing: 0.05em;
-}
-.nav-links { display: flex; gap: 28px; }
-.nav-links a { color: var(--text-dim); font-size: 0.875rem; text-decoration: none; }
-.nav-links a:hover { color: var(--text); }
+section { padding: 128px 0 0; }
+.split { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 40px 72px; align-items: start; }
+.split p { margin-top: 20px; }
 
-/* ── Hero ── */
-.hero {
-  padding: 160px 0 100px;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
-}
-.hero::before {
-  content: '';
-  position: absolute; top: 0; left: 50%; transform: translateX(-50%);
-  width: 800px; height: 500px;
-  background: radial-gradient(ellipse, var(--accent-glow) 0%, transparent 70%);
-  pointer-events: none;
-}
-.hero h1 {
-  font-size: clamp(2rem, 5vw, 3.25rem);
-  font-weight: 700; line-height: 1.15;
-  letter-spacing: -0.02em;
-  max-width: 780px; margin: 0 auto 20px;
-  position: relative;
-}
-.hero p {
-  font-size: clamp(1rem, 2vw, 1.2rem);
-  color: var(--text-dim);
-  max-width: 620px; margin: 0 auto 36px;
-  line-height: 1.7;
-}
-.hero-buttons { display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; }
-.btn {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 12px 28px; border-radius: 8px;
-  font-size: 0.95rem; font-weight: 500;
-  text-decoration: none; transition: all 0.2s;
-}
-.btn-primary {
-  background: var(--accent); color: #fff;
-}
-.btn-primary:hover { background: var(--accent-dim); text-decoration: none; }
-.btn-secondary {
-  background: var(--bg-elevated); color: var(--text);
-  border: 1px solid var(--border);
-}
-.btn-secondary:hover { border-color: var(--text-muted); text-decoration: none; }
+.log { list-style: none; border-top: 1px solid var(--line); }
+.log li { display: grid; grid-template-columns: 92px 1fr; gap: 16px; padding: 16px 0; border-bottom: 1px solid var(--line); }
+.log time { color: var(--dim); font-size: 14px; line-height: 1.85; }
+.log strong { font-weight: 500; } .log span { display: block; color: var(--dim); font-size: 14px; }
+.log .no strong { color: var(--red); } .log .yes strong { color: var(--green); }
+.note { font-size: 13.5px; }
 
-/* ── Install bar ── */
-.install-bar {
-  margin: 40px auto 0; max-width: 320px;
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 8px; padding: 12px 20px;
-  font-family: var(--mono); font-size: 0.9rem;
-  color: var(--text-dim); text-align: center;
-  position: relative;
-}
-.install-bar span { color: var(--green); }
+pre { font: inherit; font-size: 14px; line-height: 1.75; background: var(--panel); border-left: 3px solid var(--line); padding: 18px 20px; overflow-x: auto; margin-top: 14px; }
+pre i { font-style: normal; color: var(--dim); } pre em { font-style: normal; color: var(--green); }
+.code h3 { margin-top: 36px; } .code h3:first-child { margin-top: 0; }
 
-/* ── Sections ── */
-section { padding: 100px 0; }
-.section-label {
-  font-family: var(--mono); font-size: 0.8rem; font-weight: 600;
-  color: var(--accent); text-transform: uppercase;
-  letter-spacing: 0.1em; margin-bottom: 12px;
-}
-.section-title {
-  font-size: clamp(1.5rem, 3.5vw, 2.25rem);
-  font-weight: 700; letter-spacing: -0.02em;
-  margin-bottom: 16px;
-}
-.section-desc {
-  color: var(--text-dim); font-size: 1.05rem;
-  max-width: 560px; margin-bottom: 48px;
-}
+.block { margin-top: 128px; padding: 88px 0; background: var(--green); color: var(--bg); }
+.block p { color: #0f2a19; } .block .split p:first-child { margin-top: 0; }
+.block p b { color: var(--bg); font-weight: 700; }
+.block .btn { border-color: var(--bg); background-color: var(--bg); color: var(--green); background-image: linear-gradient(var(--fg), var(--fg)); }
+.block .btn:hover { color: var(--bg); }
+.block :focus-visible { outline-color: var(--bg); }
 
-/* ── How it Works (3 steps) ── */
-.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 32px; }
-.step {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 12px; padding: 32px;
-  transition: border-color 0.2s;
-}
-.step:hover { border-color: var(--accent); }
-.step-num {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 36px; height: 36px; border-radius: 50%;
-  background: var(--accent-glow); border: 1px solid var(--accent);
-  font-family: var(--mono); font-size: 0.85rem; font-weight: 700;
-  color: var(--accent); margin-bottom: 16px;
-}
-.step h3 { font-size: 1.15rem; margin-bottom: 8px; }
-.step p { color: var(--text-dim); font-size: 0.95rem; }
+.rows { border-top: 1px solid var(--line); margin-top: 48px; }
+.rows > div { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 6fr) minmax(0, 2fr); gap: 8px 40px; padding: 24px 0; border-bottom: 1px solid var(--line); }
+.rows p { font-size: 15px; } .rows a { font-size: 15px; justify-self: end; }
 
-/* ── Features grid ── */
-.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
-.feature {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 12px; padding: 28px;
-}
-.feature-icon {
-  font-size: 1.5rem; margin-bottom: 12px;
-  width: 44px; height: 44px;
-  display: flex; align-items: center; justify-content: center;
-  background: var(--bg-elevated); border-radius: 10px;
-  font-family: var(--mono); color: var(--accent);
-}
-.feature h3 { font-size: 1rem; margin-bottom: 6px; }
-.feature p { color: var(--text-dim); font-size: 0.9rem; }
+.truth ul { list-style: none; margin-top: 20px; } .truth li { padding: 14px 0; border-top: 1px solid var(--line); color: var(--dim); }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 56px 72px; }
 
-/* ── Comparison table ── */
-.comparison-wrap {
-  overflow-x: auto; border-radius: 12px;
-  border: 1px solid var(--border);
-}
-table {
-  width: 100%; border-collapse: collapse;
-  font-size: 0.9rem;
-}
-th {
-  text-align: left; padding: 14px 20px;
-  background: var(--bg-elevated); font-weight: 600;
-  border-bottom: 1px solid var(--border);
-  white-space: nowrap;
-}
-td {
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--border);
-}
-tr:last-child td { border-bottom: none; }
-td:first-child { color: var(--text-dim); }
-.check { color: var(--green); font-weight: 700; }
-.cross { color: var(--red); font-weight: 700; }
-.varies { color: var(--text-muted); font-style: italic; }
+footer { margin-top: 128px; border-top: 1px solid var(--line); padding: 32px 0 48px; font-size: 14px; color: var(--dim); }
+footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 32px; justify-content: space-between; }
+footer div div { display: flex; gap: 24px; } footer a { color: var(--dim); }
 
-/* ── Code blocks ── */
-.code-section { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 24px; }
-.code-block {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 12px; overflow: hidden;
+@media (prefers-reduced-motion: no-preference) {
+  .js .in { animation: rise .8s var(--ease) var(--d, 0ms) both; }
+  @keyframes rise { from { opacity: 0; transform: translateY(20px); } }
 }
-.code-header {
-  padding: 10px 16px; background: var(--bg-elevated);
-  border-bottom: 1px solid var(--border);
-  font-family: var(--mono); font-size: 0.75rem;
-  color: var(--text-muted); text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.code-block pre {
-  padding: 16px; overflow-x: auto;
-  font-family: var(--mono); font-size: 0.85rem;
-  line-height: 1.6; color: var(--text-dim);
-}
-.code-block pre .kw { color: var(--accent); }
-.code-block pre .str { color: var(--green); }
-.code-block pre .cm { color: var(--text-muted); }
-.code-block pre .fn { color: #f0c674; }
-.code-block pre .fl { color: var(--accent); }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+html:not(.js) .chap, html:not(.js) .change { display: none; }
 
-/* ── API table ── */
-.api-method {
-  display: inline-block; font-family: var(--mono);
-  font-size: 0.75rem; font-weight: 700;
-  padding: 2px 8px; border-radius: 4px;
-  min-width: 50px; text-align: center;
+@media (max-width: 1000px) {
+  .wrap { padding: 0 22px; }
+  h1 { font-size: clamp(1.9rem, 9.4vw, 3.9rem); }
+  .stage { display: block; }
+  .hero { min-height: 0; padding: 64px 0 48px; }
+  .chainbox { position: sticky; top: var(--nav); z-index: 5; background: var(--bg); margin: 0 -22px; padding: 0 22px; overflow-x: clip; border-bottom: 1px solid var(--line); }
+  .chain { position: static; min-height: 0; padding: 10px 0 12px; }
+  .rec { padding: 6px 12px; margin-top: 4px; }
+  .rec .text { font-size: 13px; min-height: 0; line-height: 1.5; }
+  .rec .seal, .rec .state, .rec.mine label { font-size: 11.5px; line-height: 1.5; }
+  .rec.broken { transform: translateX(12px); }
+  .codes { margin-top: 10px; font-size: 11.5px; grid-template-columns: 74px 1fr; gap: 0 8px; } .codes dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #verdict { font-size: 13px; line-height: 1.5; min-height: 3em; margin-top: 8px; } .how { display: none; }
+  .chap { min-height: 74svh; justify-content: flex-start; padding-top: 48px; }
+  section { padding-top: 88px; } .block { margin-top: 88px; padding: 64px 0; }
+  .split, .two, .rows > div { grid-template-columns: minmax(0, 1fr); } .rows a { justify-self: start; padding: 6px 0; }
+  .log li { grid-template-columns: 76px 1fr; gap: 12px; }
 }
-.api-method.get { background: rgba(52, 211, 153, 0.15); color: var(--green); }
-.api-method.post { background: rgba(124, 106, 255, 0.15); color: var(--accent); }
-td code {
-  font-family: var(--mono); font-size: 0.85rem;
-  background: var(--bg-elevated); padding: 2px 6px;
-  border-radius: 4px;
+/* phones: one line per record, so the words still have room under the pinned chain */
+@media (max-width: 1000px) and (max-height: 860px) {
+  .rec { padding: 4px 10px; grid-template-columns: minmax(0, 1fr) auto; }
+  .rec .text { grid-column: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .rec .seal { display: none; }
+  .rec .state { align-self: end; line-height: 1.7; }
 }
-
-/* ── Use cases ── */
-.use-cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
-.use-case {
-  padding: 24px;
-  border-left: 2px solid var(--accent);
-  background: var(--bg-surface);
-  border-radius: 0 8px 8px 0;
-}
-.use-case h3 { font-size: 0.95rem; margin-bottom: 6px; }
-.use-case p { color: var(--text-dim); font-size: 0.88rem; }
-
-/* ── Pricing ── */
-.tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; }
-.tier {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 12px; padding: 32px;
-  display: flex; flex-direction: column;
-}
-.tier.featured { border-color: var(--accent); }
-.tier-name {
-  font-family: var(--mono); font-size: 0.8rem; font-weight: 600;
-  color: var(--accent); text-transform: uppercase;
-  letter-spacing: 0.1em; margin-bottom: 8px;
-}
-.tier-price { font-size: 1.75rem; font-weight: 700; margin-bottom: 4px; }
-.tier-desc { color: var(--text-dim); font-size: 0.9rem; margin-bottom: 20px; }
-.tier ul { list-style: none; flex: 1; }
-.tier li {
-  padding: 6px 0; font-size: 0.9rem; color: var(--text-dim);
-  display: flex; align-items: baseline; gap: 8px;
-}
-.tier li::before { content: '~'; color: var(--accent); font-family: var(--mono); }
-
-/* ── Chain visualization ── */
-.chain-vis {
-  display: flex; align-items: center; justify-content: center;
-  gap: 0; margin: 48px auto 0;
-  font-family: var(--mono); font-size: 0.7rem;
-  overflow-x: auto; padding: 16px 0;
-  max-width: 100%;
-}
-.chain-block {
-  background: var(--bg-surface); border: 1px solid var(--border);
-  border-radius: 8px; padding: 12px 14px;
-  text-align: center; min-width: 90px;
-  transition: border-color 0.3s;
-}
-.chain-block.active { border-color: var(--accent); }
-.chain-block .idx { color: var(--text-muted); font-size: 0.65rem; }
-.chain-block .hash { color: var(--green); font-size: 0.75rem; margin-top: 2px; }
-.chain-block .root { color: var(--accent); font-size: 0.65rem; margin-top: 2px; }
-.chain-arrow { color: var(--text-muted); font-size: 1rem; padding: 0 6px; flex-shrink: 0; }
-
-/* ── Footer ── */
-footer {
-  border-top: 1px solid var(--border);
-  padding: 48px 0;
-}
-.footer-inner {
-  display: flex; justify-content: space-between;
-  align-items: center; flex-wrap: wrap; gap: 16px;
-}
-.footer-left { color: var(--text-muted); font-size: 0.85rem; }
-.footer-links { display: flex; gap: 24px; }
-.footer-links a { color: var(--text-dim); font-size: 0.85rem; }
-
-/* ── Animations ── */
-.fade-in {
-  opacity: 0; transform: translateY(20px);
-  transition: opacity 0.5s ease, transform 0.5s ease;
-}
-.fade-in.visible { opacity: 1; transform: translateY(0); }
-
-/* ── Mobile ── */
-@media (max-width: 640px) {
-  .nav-links { gap: 14px; }
-  .nav-links a { white-space: nowrap; }
-  .nav-links a:is([href="#how-it-works"], [href="#quickstart"], [href="#api"]) { display: none; }
-  .nav-links a { font-size: 0.8rem; }
-  section { padding: 64px 0; }
-  .hero { padding: 120px 0 64px; }
-  .code-section { grid-template-columns: 1fr; }
-  .chain-vis { justify-content: flex-start; }
-}
+@media (max-width: 1000px) and (max-height: 480px) { .chainbox { position: static; } }
+@media (max-width: 520px) { nav .links { gap: 18px; } nav .hide { display: none; } }
+@media (min-width: 1001px) and (max-height: 740px) { .rec { padding: 7px 16px; } .codes { margin-top: 12px; } }
 </style>
 </head>
 <body>
+<nav><div class="wrap">
+  <a href="/" class="logo">etch</a>
+  <div class="links"><a href="#approvals">Approvals</a><a href="https://assent.to" class="hide">Assent</a><a href="/docs">API</a><a href="https://github.com/maco144/Etch">GitHub</a></div>
+</div></nav>
 
-<!-- Nav -->
-<nav>
-  <div class="container">
-    <a href="#" class="nav-logo">etch</a>
-    <div class="nav-links">
-      <a href="#how-it-works">How It Works</a>
-      <a href="#products">Products</a>
-      <a href="/approval/">Demo</a>
-      <a href="#quickstart">Quick Start</a>
-      <a href="#api">API</a>
-      <a href="#pricing">Pricing</a>
-      <a href="https://github.com/maco144/Etch">GitHub</a>
+<main>
+<div class="wrap stage" id="how-it-works">
+  <header class="hero">
+    <h1><span class="in">An agent asks.</span><span class="in" style="--d:90ms">A person signs.</span><span class="in" style="--d:180ms">Every edit shows.</span></h1>
+    <p class="in" style="--d:300ms">Etch records approvals, documents and files on a chain of hashes. Change one letter later and every seal after it breaks. Anyone can check that without trusting us.</p>
+    <div class="btns in" style="--d:400ms"><a class="btn main" href="/approval/">Replay an approval</a><a class="btn change" href="#change">Break this chain</a></div>
+  </header>
+
+  <div class="chainbox"><div class="chain in" id="chain" style="--d:250ms">
+    <div class="rec" data-at="1797946738.506492"><div class="text">Agent asks to set the oven to 372 °F</div><span class="seal">seal efed5fff41eb7e8f</span><span class="state">holds</span></div>
+    <div class="rec mine" data-at="1797946771.660695"><label for="mine">Your line. Type in it.</label><input class="text" id="mine" value="Dana Ruiz approves 372 °F" maxlength="48" autocomplete="off" spellcheck="false"><span class="seal">seal 6f1f34c82cf0609f</span><span class="state">holds</span></div>
+    <div class="rec" data-at="1797946771.761684"><div class="text">Gateway sets the oven to 372 °F</div><span class="seal">seal 85d55d17da54bd70</span><span class="state">holds</span></div>
+    <div class="rec" data-at="1797951600.25"><div class="text">Shift log closed</div><span class="seal">seal 927fd17238cf3fbf</span><span class="state">holds</span></div>
+    <div class="rec" data-at="1797952242.5"><div class="text">Report sent to the customer</div><span class="seal">seal 60dbc2b994cd7417</span><span class="state">holds</span></div>
+    <dl class="codes"><dt>You kept</dt><dd id="kept">60dbc2b994cd7417a2e44ca97eda8b23f9e45f443b2981b7302f413ce678fe2a</dd><dt>Chain says</dt><dd id="now">60dbc2b994cd7417a2e44ca97eda8b23f9e45f443b2981b7302f413ce678fe2a</dd></dl>
+    <p id="verdict" role="status">All 5 seals hold.</p>
+    <p class="how">Example records. The hashes are real, worked out in your browser with <a href="https://github.com/maco144/Etch/blob/main/etch/chain.py">the formula our server uses</a>. Nothing you type is sent.</p>
+  </div></div>
+
+  <div class="chapters">
+    <div class="chap" data-step="write" id="write">
+      <h2>Write a line.</h2>
+      <p>The second record is yours. Type anything in it. Each seal is a hash of its own record <b>and the seal before it</b>, so the ones below change as you type.</p>
+    </div>
+    <div class="chap" data-step="change" id="change">
+      <h2>Now change it.</h2>
+      <p><b id="diff">372 became 378.</b> That record no longer matches its seal, and neither does anything after it. The record above still holds, so you can see where the trouble starts.</p>
+    </div>
+    <div class="chap" data-step="cover" id="cover">
+      <h2>Try to cover it up.</h2>
+      <p>Whoever runs the database could redo every seal after the edit. Now all five agree with each other again.</p>
+      <p>The last code gives it away. <b>It isn't the one you kept.</b></p>
+    </div>
+    <div class="chap" data-step="keep" id="keep">
+      <h2>Keep the last code.</h2>
+      <p>Those 64 characters stand for the whole history up to that point. Every Etch receipt carries one. Keep yours where the record keeper can't reach it, and nobody can quietly rewrite the past. <b>That includes us.</b></p>
     </div>
   </div>
-</nav>
+</div>
 
-<!-- Hero -->
-<section class="hero">
-  <div class="container">
-    <h1>Content provenance on a tamper-evident chain</h1>
-    <p>Register, verify, and prove content existed at a point in time. Sub-millisecond. Privacy-preserving. Independently verifiable.</p>
-    <div class="hero-buttons">
-      <a href="#quickstart" class="btn btn-primary">Get Started</a>
-      <a href="https://github.com/maco144/Etch" class="btn btn-secondary">View on GitHub</a>
-    </div>
-    <div class="install-bar"><span>$</span> pip install etch-provenance</div>
-
-    <!-- Chain visualization -->
-    <div class="chain-vis" id="chain-vis">
-      <div class="chain-block">
-        <div class="idx">leaf 0</div>
-        <div class="hash">a3f1...c8d2</div>
-        <div class="root">root 7e02...</div>
-      </div>
-      <div class="chain-arrow">&rarr;</div>
-      <div class="chain-block">
-        <div class="idx">leaf 1</div>
-        <div class="hash">b7d4...91fa</div>
-        <div class="root">root d41c...</div>
-      </div>
-      <div class="chain-arrow">&rarr;</div>
-      <div class="chain-block">
-        <div class="idx">leaf 2</div>
-        <div class="hash">f092...3b7e</div>
-        <div class="root">root 5a8f...</div>
-      </div>
-      <div class="chain-arrow">&rarr;</div>
-      <div class="chain-block active">
-        <div class="idx">leaf 3</div>
-        <div class="hash">c4e8...d5a1</div>
-        <div class="root">root 91b3...</div>
-      </div>
-      <div class="chain-arrow">&rarr;</div>
-      <div class="chain-block" style="border-style: dashed; opacity: 0.5;">
-        <div class="idx">leaf n</div>
-        <div class="hash">...</div>
-        <div class="root">root ...</div>
-      </div>
-    </div>
+<section id="approvals"><div class="wrap split">
+  <div>
+    <h2>Let agents act. Keep a person in charge.</h2>
+    <p>Your agent asks for a signature and gets a private link. The person reads the exact change on their phone and approves it with a passkey. Your system checks for that approval before anything moves.</p>
+    <p>It works the same for a machine setting, a payment, a purchase order or a deploy.</p>
+    <div class="btns"><a class="btn main" href="/approval/">Replay this run</a></div>
   </div>
-</section>
-
-<!-- How It Works -->
-<section id="how-it-works">
-  <div class="container">
-    <div class="section-label">How It Works</div>
-    <h2 class="section-title">Three steps to provable content</h2>
-    <p class="section-desc">No blockchain. No gas fees. No file modification. Just cryptographic proof.</p>
-    <div class="steps">
-      <div class="step fade-in">
-        <div class="step-num">1</div>
-        <h3>Register</h3>
-        <p>Submit content or its SHA-256 hash. Your content is never stored &mdash; only the hash is recorded on the Merkle chain. You get a cryptographic proof receipt back instantly.</p>
-      </div>
-      <div class="step fade-in">
-        <div class="step-num">2</div>
-        <h3>Verify</h3>
-        <p>Prove content hasn't changed since registration. The chain recomputes the hash and validates integrity mathematically &mdash; if any prior entry was tampered with, verification fails.</p>
-      </div>
-      <div class="step fade-in">
-        <div class="step-num">3</div>
-        <h3>Prove</h3>
-        <p>Inclusion proofs are self-contained and can be verified offline. No server trust required. Anyone with the proof can independently confirm authenticity.</p>
-      </div>
-    </div>
+  <div>
+    <ol class="log">
+      <li><time datetime="2026-12-22T13:27:21Z">13:27:21</time><div><strong>Agent asks to raise an oven to 378 °F</strong><span>The request goes to the one registered approver.</span></div></li>
+      <li class="no"><time datetime="2026-12-22T13:27:36Z">13:27:36</time><div><strong>Refused</strong><span>The agent tried to write before anyone signed.</span></div></li>
+      <li class="no"><time datetime="2026-12-22T13:28:16Z">13:28:16</time><div><strong>Refused</strong><span>Someone else signed with the approver's name, but not their passkey.</span></div></li>
+      <li><time datetime="2026-12-22T13:38:58Z">13:38:58</time><div><strong>Agent asks for 372 °F instead</strong><span>A new change needs a new approval.</span></div></li>
+      <li class="yes"><time datetime="2026-12-22T13:39:31Z">13:39:31</time><div><strong>Approved, and the oven moves to 372 °F</strong><span>Signed by passkey on a phone. Recorded before the write.</span></div></li>
+    </ol>
+    <p class="note">From a recorded run on December 22, 2026, times in UTC. The oven is simulated and Dana Ruiz is a made-up name. The phone, passkey, signatures and chain are real.</p>
   </div>
-</section>
+</div></section>
 
-<!-- Features -->
-<section id="features" style="background: var(--bg-surface);">
-  <div class="container">
-    <div class="section-label">Features</div>
-    <h2 class="section-title">Built for speed, privacy, and trust</h2>
-    <p class="section-desc">Everything you need to establish content provenance. Nothing you don't.</p>
-    <div class="features">
-      <div class="feature fade-in">
-        <div class="feature-icon">&lt;1ms</div>
-        <h3>Sub-millisecond</h3>
-        <p>Registration completes in under a millisecond. No block times, no confirmation delays, no queue.</p>
-      </div>
-      <div class="feature fade-in">
-        <div class="feature-icon">#</div>
-        <h3>Privacy-preserving</h3>
-        <p>Content is never stored or transmitted. Only SHA-256 hashes touch the chain. Pre-hash locally for full privacy.</p>
-      </div>
-      <div class="feature fade-in">
-        <div class="feature-icon">&darr;</div>
-        <h3>Tamper-evident</h3>
-        <p>Each entry commits to all previous entries via Merkle Mountain Range. Alter one record and every subsequent hash breaks.</p>
-      </div>
-      <div class="feature fade-in">
-        <div class="feature-icon">&empty;</div>
-        <h3>Offline verification</h3>
-        <p>Inclusion proofs are cryptographically self-contained. Verify anywhere, anytime, without server access.</p>
-      </div>
-      <div class="feature fade-in">
-        <div class="feature-icon">{}</div>
-        <h3>Simple API</h3>
-        <p>One HTTP call to register. Everything else is a receipt, a lookup, or a proof. Python SDK with async support. Integrate in minutes.</p>
-      </div>
-      <div class="feature fade-in">
-        <div class="feature-icon">&gt;_</div>
-        <h3>Open source</h3>
-        <p>Rising Sun License. Free for personal use, education, and research. Commercial terms are simple and transparent.</p>
-      </div>
-    </div>
+<section id="quickstart"><div class="wrap split">
+  <div>
+    <h2>Add it to your agent.</h2>
+    <p>Etch ships an MCP server, so Claude or any other MCP client can ask for a signature, check on it, and fetch the signed copy.</p>
+    <p>Documents are encrypted on your machine. We store scrambled bytes we can't read, and the key travels only in the link you send.</p>
   </div>
-</section>
-
-<!-- Products -->
-<section id="products">
-  <div class="container">
-    <div class="section-label">Built on Etch</div>
-    <h2 class="section-title">One primitive, four products</h2>
-    <p class="section-desc">The chain is the same in every case. What changes is what gets anchored to it.</p>
-    <div class="features">
-
-      <div class="feature fade-in">
-        <div class="feature-icon">&#9998;</div>
-        <h3>Assent &mdash; PDF signing</h3>
-        <p>DocuSign, except the PDF never leaves your browser. Sign locally or send to a
-        counterparty end-to-end encrypted; the audit trail is a public, offline-verifiable
-        chain. No account, no upload, no vendor to outlive.
-        <a href="/assent/">Open Assent &rarr;</a> <a href="/approval/">Watch it approve an AI agent&rsquo;s change &rarr;</a></p>
-      </div>
-
-      <div class="feature fade-in">
-        <div class="feature-icon">&#9635;</div>
-        <h3>DOOH playback receipts</h3>
-        <p>Digital out-of-home advertising is measured, never proven. Bilaterally-signed
-        receipts &mdash; player and venue both sign &mdash; anchored in an advertiser-owned
-        namespace, so neither side can forge a play on its own.
-        <a href="https://github.com/maco144/Etch/blob/main/docs/dooh-spec.md">Read the spec &rarr;</a></p>
-      </div>
-
-      <div class="feature fade-in">
-        <div class="feature-icon">&#9646;&#9647;</div>
-        <h3>Glyph &mdash; shortcodes &amp; sigils</h3>
-        <p>Eight characters a human can type, carrying a proof ID and a checksum over the
-        content hash &mdash; so a typo or a fabrication is caught before anything is looked up.
-        Renders as a scannable bar sigil with a public resolver page.</p>
-      </div>
-
-      <div class="feature fade-in">
-        <div class="feature-icon">&#9834;</div>
-        <h3>etchmark &mdash; audio watermark</h3>
-        <p>An inaudible spread-spectrum watermark carrying an Etch shortcode, designed to
-        survive the lossy re-encode a track goes through on its way to distribution. A pointer
-        to the record, never a proof in itself &mdash; the chain stays the source of truth.</p>
-      </div>
-
-    </div>
+  <div class="code">
+    <h3>Ask a person to sign</h3>
+<pre tabindex="0">pip install <em>"etch-provenance[mcp]"</em>
+claude mcp add etch-assent -- etch-assent-mcp</pre>
+    <h3>Accept one person's passkey only</h3>
+<pre tabindex="0"><i># newer than the PyPI release, so install from GitHub</i>
+pip install <em>"etch-provenance[mcp] @ git+https://github.com/maco144/Etch"</em>
+etch-approvers invite <em>"Dana Ruiz" dana@example.com</em></pre>
+    <h3>Record any file by its hash</h3>
+<pre tabindex="0">HASH=$(sha256sum contract.pdf | cut -d<em>' '</em> -f1)
+curl https://etch.locker/v1/proof \
+  -H <em>"Content-Type: application/json"</em> \
+  -d <em>"{\"content_hash\": \"$HASH\"}"</em></pre>
+    <p class="note">Send only the hash and the file never leaves your machine. Every endpoint is in the <a href="/docs">API docs</a>.</p>
   </div>
-</section>
+</div></section>
 
-<!-- Comparison -->
-<section id="comparison">
-  <div class="container">
-    <div class="section-label">Comparison</div>
-    <h2 class="section-title">How Etch compares</h2>
-    <p class="section-desc">Purpose-built for content provenance. No compromise.</p>
-    <div class="comparison-wrap fade-in">
-      <table>
-        <thead>
-          <tr>
-            <th>Feature</th>
-            <th>Etch</th>
-            <th>C2PA</th>
-            <th>On-chain attestation</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Sub-millisecond registration</td>
-            <td class="check">&#10003;</td>
-            <td class="varies">N/A</td>
-            <td class="cross">&#10007;</td>
-          </tr>
-          <tr>
-            <td>Content never stored</td>
-            <td class="check">&#10003;</td>
-            <td class="cross">&#10007;</td>
-            <td class="varies">Varies</td>
-          </tr>
-          <tr>
-            <td>Offline verification</td>
-            <td class="check">&#10003;</td>
-            <td class="check">&#10003;</td>
-            <td class="cross">&#10007;</td>
-          </tr>
-          <tr>
-            <td>No gas fees</td>
-            <td class="check">&#10003;</td>
-            <td class="varies">N/A</td>
-            <td class="cross">&#10007;</td>
-          </tr>
-          <tr>
-            <td>Tamper-evident chain</td>
-            <td class="check">&#10003;</td>
-            <td class="check">&#10003;</td>
-            <td class="check">&#10003;</td>
-          </tr>
-          <tr>
-            <td>No file modification required</td>
-            <td class="check">&#10003;</td>
-            <td class="cross">&#10007;</td>
-            <td class="check">&#10003;</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">ASSENT &mdash; PDF SIGNING (ANONYMOUS)</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/assent/stamp</code></td>
-            <td>Commit a signing event to the public chain</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/assent/chain/{doc_id}</code></td>
-            <td>Full event chain with integrity check</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/assent/verify</code></td>
-            <td>Find events by document hash</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/assent/document</code></td>
-            <td>Upload an end-to-end encrypted document</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">PUT</span></td>
-            <td><code>/v1/assent/document/{id}</code></td>
-            <td>Replace with the signed version</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">DOOH PLAYBACK RECEIPTS (API KEY)</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/dooh/receipts</code></td>
-            <td>Anchor a bilaterally-signed playback receipt</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/dooh/receipts</code></td>
-            <td>Query by campaign, screen, or time range</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/dooh/verify</code></td>
-            <td>Server-side run of the offline verifier</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">GLYPH &mdash; SHORTCODES &amp; RESOLVER</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof/{id}/glyph</code></td>
-            <td>Render the bar sigil and magic link</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/g/{shortcode}</code></td>
-            <td>Public resolver page</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/g/{shortcode}.json</code></td>
-            <td>Resolver result as JSON</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">ETCHMARK &mdash; AUDIO WATERMARK</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof/{id}/embed-audio</code></td>
-            <td>Embed a watermark, returns lossless WAV</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof/extract-audio</code></td>
-            <td>Detect a watermark and resolve it to a proof</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+<div class="block" id="assent"><div class="wrap split">
+  <h2>Sign a PDF without handing it over.</h2>
+  <div>
+    <p><b>Assent</b> is Etch for documents. Sign in your browser, or send a link for someone else to sign. No account, and we can't read the file.</p>
+    <p>Whoever holds the signed copy can check the name on it, the time, and that not one byte has changed.</p>
+    <div class="btns"><a class="btn" href="https://assent.to">Open Assent</a></div>
   </div>
-</section>
+</div></div>
 
-<!-- Quick Start -->
-<section id="quickstart" style="background: var(--bg-surface);">
-  <div class="container">
-    <div class="section-label">Quick Start</div>
-    <h2 class="section-title">Up and running in seconds</h2>
-    <p class="section-desc">Register your first proof with a single HTTP call or the Python SDK.</p>
-    <div class="code-section">
-      <div class="code-block fade-in">
-        <div class="code-header">curl &mdash; register content</div>
-<pre>curl -X POST https://etch.locker/v1/proof \
-  -H <span class="str">"Content-Type: application/json"</span> \
-  -d <span class="str">'{"content": "My original article",
-       "label": "Blog: Launch Day"}'</span>
-
-<span class="cm"># Response</span>
-{
-  <span class="str">"proof_id"</span>: 0,
-  <span class="str">"content_hash"</span>: <span class="str">"a3f1..."</span>,
-  <span class="str">"timestamp"</span>: 1710000000.0,
-  <span class="str">"mmr_root"</span>: <span class="str">"7e02..."</span>,
-  <span class="str">"chain_depth"</span>: 1
-}</pre>
-      </div>
-      <div class="code-block fade-in">
-        <div class="code-header">python sdk</div>
-<pre><span class="kw">from</span> etch <span class="kw">import</span> EtchClient
-
-<span class="kw">async with</span> <span class="fn">EtchClient</span>(<span class="str">"https://etch.locker"</span>) <span class="kw">as</span> client:
-    <span class="cm"># Register content</span>
-    receipt = <span class="kw">await</span> client.<span class="fn">register</span>(<span class="str">"My original article"</span>)
-    print(receipt.proof_id)  <span class="cm"># 0</span>
-
-    <span class="cm"># Verify it later</span>
-    result = <span class="kw">await</span> client.<span class="fn">verify</span>(
-        receipt.proof_id,
-        <span class="str">"My original article"</span>
-    )
-    <span class="kw">assert</span> result.verified  <span class="cm"># True</span></pre>
-      </div>
-      <div class="code-block fade-in">
-        <div class="code-header">privacy mode &mdash; hash locally</div>
-<pre><span class="cm"># Content never leaves your machine</span>
-HASH=$(<span class="kw">echo</span> -n <span class="str">"secret document"</span> | sha256sum | cut -d<span class="str">' '</span> -f1)
-
-curl -X POST https://etch.locker/v1/proof \
-  -H <span class="str">"Content-Type: application/json"</span> \
-  -d <span class="str">"{\"content_hash\": \"$HASH\"}"</span></pre>
-      </div>
-      <div class="code-block fade-in">
-        <div class="code-header">python &mdash; as a library</div>
-<pre><span class="kw">from</span> etch <span class="kw">import</span> AuditChain, verify_inclusion_proof
-
-chain = <span class="fn">AuditChain</span>()
-entry = chain.<span class="fn">append</span>(
-    <span class="str">"content_proof"</span>,
-    {<span class="str">"content_hash"</span>: <span class="str">"a3f1..."</span>}
-)
-
-proof = chain.<span class="fn">generate_proof</span>(entry.leaf_index)
-<span class="kw">assert</span> <span class="fn">verify_inclusion_proof</span>(proof)  <span class="cm"># offline!</span></pre>
-      </div>
-    </div>
+<section id="products"><div class="wrap">
+  <h2>More you can put on the chain.</h2>
+  <div class="rows">
+    <div><h3>Business records</h3><p>Your own private chain for deals, invoices or logs. Prove what a record said on a given day.</p><a href="/docs">API docs</a></div>
+    <div><h3>Ad plays</h3><p>The screen and the venue both sign a receipt for each play, so neither can invent one alone.</p><a href="https://github.com/maco144/Etch/blob/main/docs/dooh-spec.md">Read the spec</a></div>
+    <div><h3>Music</h3><p>An inaudible mark in the audio that points back to its record. The mark is a pointer. The chain is the proof.</p><a href="https://github.com/maco144/Etch#watermark-etchmark--inaudible-audio-pointer">How it works</a></div>
+    <div><h3>C2PA manifests</h3><p>Already labelling media with C2PA? Record the manifest here and get an independent timestamp.</p><a href="https://github.com/maco144/Etch#v1c2pa--c2pa-manifest-bridge-no-auth">Endpoints</a></div>
   </div>
-</section>
+</div></section>
 
-<!-- API Reference -->
-<section id="api">
-  <div class="container">
-    <div class="section-label">API Reference</div>
-    <h2 class="section-title">Full API surface</h2>
-    <p class="section-desc">Clean REST API. JSON in, JSON out. Full OpenAPI docs at <a href="/docs">/docs</a>.</p>
-    <div class="comparison-wrap fade-in">
-      <table>
-        <thead>
-          <tr><th>Method</th><th>Endpoint</th><th>Description</th></tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">CONTENT PROOFS</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof</code></td>
-            <td>Register content and get a proof receipt</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof/batch</code></td>
-            <td>Register up to 1,000 items in a single call</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/proof/{id}</code></td>
-            <td>Retrieve a proof receipt by ID</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/proof/hash/{hash}</code></td>
-            <td>Look up a proof by SHA-256 content hash</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/proof/recent</code></td>
-            <td>List recent proofs, newest first</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/proof/stats</code></td>
-            <td>Chain statistics and current MMR root</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/proof/{id}/verify</code></td>
-            <td>Verify content integrity and chain validity</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">SYSTEM OF RECORD (API KEY)</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/records</code></td>
-            <td>Commit a record and get a receipt</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/records</code></td>
-            <td>List and filter with cursor pagination</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/records/{id}</code></td>
-            <td>Retrieve a record receipt</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/records/{id}/proof</code></td>
-            <td>Self-contained inclusion proof</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/records/verify</code></td>
-            <td>Verify a record against the chain</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/records/stats</code></td>
-            <td>Append vs. dedup counters for a namespace</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/chain/root</code></td>
-            <td>Current namespace chain state</td>
-          </tr>
-          <tr>
-            <td colspan="3" style="background: var(--bg-elevated); color: var(--text-muted); font-family: var(--mono); font-size: 0.8rem; letter-spacing: 0.05em;">C2PA COMPATIBILITY</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/c2pa/manifest</code></td>
-            <td>Register a C2PA manifest on the Etch chain</td>
-          </tr>
-          <tr>
-            <td><span class="api-method get">GET</span></td>
-            <td><code>/v1/c2pa/manifest/{id}</code></td>
-            <td>Retrieve manifest with inclusion proof</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/c2pa/verify</code></td>
-            <td>Verify manifest integrity against the chain</td>
-          </tr>
-          <tr>
-            <td><span class="api-method post">POST</span></td>
-            <td><code>/v1/c2pa/bridge</code></td>
-            <td>Bridge an existing Etch proof to C2PA format</td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
+<section class="truth"><div class="wrap two">
+  <div>
+    <h2>What it proves</h2>
+    <ul>
+      <li>This exact content was recorded, and in this order.</li>
+      <li>Nothing has been edited, removed or reordered, up to the last code you hold.</li>
+      <li>With a registered approver, their own device signed this exact document.</li>
+    </ul>
   </div>
-</section>
+  <div>
+    <h2>What it doesn't</h2>
+    <ul>
+      <li>That the content is true. Only that it hasn't changed.</li>
+      <li>Who someone is, from a typed name alone. That takes a registered passkey.</li>
+      <li>Anything past the codes you've kept. We don't publish them elsewhere yet, so save your receipts.</li>
+    </ul>
+  </div>
+</div></section>
 
-<!-- Use Cases -->
-<section id="use-cases" style="background: var(--bg-surface);">
-  <div class="container">
-    <div class="section-label">Use Cases</div>
-    <h2 class="section-title">Who uses content provenance?</h2>
-    <p class="section-desc">Anyone who needs to prove what existed, when.</p>
-    <div class="use-cases">
-      <div class="use-case fade-in">
-        <h3>Journalism</h3>
-        <p>Prove article authenticity and exact publication time. Combat misinformation with cryptographic evidence.</p>
-      </div>
-      <div class="use-case fade-in">
-        <h3>Legal</h3>
-        <p>Timestamp contracts, evidence, and communications. Tamper-evident records that hold up to scrutiny.</p>
-      </div>
-      <div class="use-case fade-in">
-        <h3>AI Training Data</h3>
-        <p>Prove data provenance for EU AI Act compliance. Document training data origins before they're questioned.</p>
-      </div>
-      <div class="use-case fade-in">
-        <h3>Creative Work</h3>
-        <p>Establish creation timestamps for intellectual property. Prove you made it first, without exposing the work.</p>
-      </div>
-    </div>
+<section id="pricing"><div class="wrap">
+  <h2>What it costs.</h2>
+  <div class="rows">
+    <div><h3>Personal</h3><p>Free for your own projects, teaching and research. Use it, study it, change it, share it.</p><a href="https://github.com/maco144/Etch/blob/main/LICENSE.md">License</a></div>
+    <div><h3>Builder</h3><p>If your product earns money with Etch, a small published percentage goes through the Nous network. You keep the majority.</p><a href="https://github.com/maco144/Etch/blob/main/LICENSE.md">Terms</a></div>
+    <div><h3>Enterprise</h3><p>Private deployment, dedicated support and negotiated terms.</p><a href="mailto:alex@risingsun.name?subject=Etch">Email Alex</a></div>
   </div>
-</section>
+</div></section>
+</main>
 
-<!-- Pricing -->
-<section id="pricing">
-  <div class="container">
-    <div class="section-label">Pricing</div>
-    <h2 class="section-title">Simple, transparent terms</h2>
-    <p class="section-desc">Rising Sun License. Use it freely. Build on it commercially.</p>
-    <div class="tiers">
-      <div class="tier fade-in">
-        <div class="tier-name">Personal</div>
-        <div class="tier-price">Free</div>
-        <div class="tier-desc">No strings attached</div>
-        <ul>
-          <li>Use, study, modify, share</li>
-          <li>Personal projects</li>
-          <li>Education and research</li>
-          <li>Full API access</li>
-          <li>Community support</li>
-        </ul>
-      </div>
-      <div class="tier featured fade-in">
-        <div class="tier-name">Builder</div>
-        <div class="tier-price">Revenue share</div>
-        <div class="tier-desc">Connect to the Nous network</div>
-        <ul>
-          <li>Everything in Personal</li>
-          <li>Commercial deployments</li>
-          <li>Small, published percentage</li>
-          <li>You keep the majority</li>
-          <li>Automatic verification and attestation</li>
-        </ul>
-      </div>
-      <div class="tier fade-in">
-        <div class="tier-name">Enterprise</div>
-        <div class="tier-price">Custom</div>
-        <div class="tier-desc">Dedicated support and deployment</div>
-        <ul>
-          <li>Everything in Builder</li>
-          <li>Private deployment options</li>
-          <li>Custom Nous configuration</li>
-          <li>SLA and priority support</li>
-          <li><a href="mailto:alex@risingsun.name">Contact us</a></li>
-        </ul>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Footer -->
-<footer>
-  <div class="container">
-    <div class="footer-inner">
-      <div class="footer-left">
-        &copy; 2026 Alex Macaluso &middot; Part of the <a href="https://risingsun.name">Rising Sun</a> portfolio
-      </div>
-      <div class="footer-links">
-        <a href="https://github.com/maco144/Etch">GitHub</a>
-        <a href="/docs">API Docs</a>
-        <a href="mailto:alex@risingsun.name">Contact</a>
-      </div>
-    </div>
-  </div>
-</footer>
+<footer><div class="wrap">
+  <span>&copy; 2026 Alex Macaluso. A <a href="https://risingsun.name">Rising Sun</a> project.</span>
+  <div><a href="https://github.com/maco144/Etch">GitHub</a><a href="/docs">API</a><a href="mailto:alex@risingsun.name">Email</a></div>
+</div></footer>
 
 <script>
-// Fade-in on scroll
-const observer = new IntersectionObserver((entries) => {
-  entries.forEach(entry => {
-    if (entry.isIntersecting) {
-      entry.target.classList.add('visible');
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const input = $("mine"), rows = [...document.querySelectorAll(".rec")], chaps = [...document.querySelectorAll(".chap")];
+  if (!window.crypto?.subtle) return;
+
+  const sha = async (s) => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)))]
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+
+  // Same formula as etch/chain.py. Returns the root after each record.
+  const texts = (mine) => rows.map((r) => r.classList.contains("mine") ? mine : r.querySelector(".text").textContent);
+  async function roots(mine) {
+    let root = "0".repeat(64); const out = [];
+    for (const [i, text] of texts(mine).entries()) {
+      const payload = await sha(`{"content_hash": "${await sha(text)}"}`);
+      const leaf = await sha(`${root}:content_proof:${payload}:${rows[i].dataset.at}`);
+      out.push(root = await sha(`${root}:${leaf}`));
     }
+    return out;
+  }
+
+  // One small, believable edit: the last digit if there is one, else the last letter.
+  function nudge(s) {
+    const m = s.match(/^(.*)(\d)(\D*)$/) || s.match(/^(.*)([a-z])([^a-z]*)$/i);
+    if (!m) return s + "x";
+    const c = m[2] === "2" ? "8" : /\d/.test(m[2]) ? String((+m[2] + 1) % 10) : m[2] === "e" ? "a" : "e";
+    return m[1] + c + m[3];
+  }
+  // The word that changed, for the caption.
+  function describe(a, b) {
+    const x = a.split(" "), y = b.split(" "), i = x.findIndex((w, n) => w !== y[n]);
+    return a === b ? "It's back to what was sealed." : x.length === y.length && x[i] && y[i] ? `${x[i]} became ${y[i]}.` : "Your line changed.";
+  }
+
+  let sealed = input.value, edited = null, step = "write", run = 0;
+
+  async function draw() {
+    const mine = step === "change" || step === "cover" ? edited : sealed, id = ++run, at = step;
+    const kept = await roots(sealed), now = await roots(mine);
+    if (id !== run) return;                       // a newer keystroke won
+    const bad = kept.map((r, i) => r !== now[i]), n = bad.filter(Boolean).length, first = bad.indexOf(true);
+    rows.forEach((row, i) => {
+      const broken = bad[i] && at === "change", redone = bad[i] && at === "cover";
+      row.style.setProperty("--d", broken ? `${(i - first) * 110}ms` : "0ms");
+      row.classList.toggle("broken", broken); row.classList.toggle("redone", redone);
+      row.querySelector(".seal").textContent = (broken ? "now " : "seal ") + now[i].slice(0, 16);
+      row.querySelector(".state").textContent = broken ? "broken" : redone ? "redone" : "holds";
+    });
+    $("kept").textContent = kept[4]; $("now").textContent = now[4]; $("now").className = n ? "bad" : "";
+    $("diff").textContent = describe(sealed, at === "change" || at === "cover" ? mine : nudge(sealed));
+    const v = !n ? "All 5 seals hold." : at === "cover" ? "The seals agree again, but the last code doesn't match the one you kept."
+      : `${n} of 5 seals broken, starting at record ${first + 1}.`;
+    if ($("verdict").textContent !== v) $("verdict").textContent = v;
+    $("verdict").className = n ? "bad" : "";
+  }
+
+  function go(next) {
+    if (next === step) return;
+    const tampered = (s) => s === "change" || s === "cover";
+    if (tampered(next) && !tampered(step)) edited = nudge(sealed);
+    step = next; input.value = tampered(step) ? edited : sealed;
+    draw();
+  }
+  input.addEventListener("input", () => {
+    if (step === "change" || step === "cover") edited = input.value; else sealed = input.value;
+    draw();
   });
-}, { threshold: 0.1 });
 
-document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
-
-// Subtle chain animation — pulse the active block
-const blocks = document.querySelectorAll('.chain-block:not([style])');
-let activeIdx = 3;
-setInterval(() => {
-  blocks.forEach(b => b.classList.remove('active'));
-  activeIdx = (activeIdx + 1) % blocks.length;
-  blocks[activeIdx].classList.add('active');
-}, 2000);
+  let queued = false;
+  function onScroll() {
+    queued = false;
+    const line = innerHeight * (innerWidth > 1000 ? .55 : .85);
+    let cur = "write";
+    for (const c of chaps) if (c.firstElementChild.getBoundingClientRect().top < line) cur = c.dataset.step;
+    go(cur);
+  }
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(onScroll); } };
+  addEventListener("scroll", queue, { passive: true }); addEventListener("resize", queue);
+  input.value = sealed = input.defaultValue;      // browsers restore old form text on reload
+  draw(); onScroll();
+})();
 </script>
-
 </body>
 </html>

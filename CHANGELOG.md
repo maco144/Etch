@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **New homepage.** It leads with human approval of agent actions and a chain the visitor can break: every seal is
+  computed in the browser with the formula in `chain.py`. The endpoint table is gone in favour of `/docs`, as are
+  the C2PA comparison, the "sub-millisecond" claim and the claim that content is never transmitted, which was
+  false when posting `content` instead of a hash. `tests/test_homepage.py` checks the example against `AuditChain`.
+
 ### Added
 
 - **Registered approvers.** A company registers each approver's passkey once, with `etch-approvers invite`
