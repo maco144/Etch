@@ -62,6 +62,7 @@ etch/
 │   ├── test_dooh.py               # DOOH SDK: unit + integration + e2e
 │   ├── test_approvers.py          # Enrolment, stolen links, who can and can't approve
 │   ├── test_passkey.py            # Passkey signatures: tampering, junk, stamp + fetch; shares a fixture with TS
+│   ├── test_code_approval.py      # examples/code_approval: main moves only when signed; who approved a file
 │   ├── test_plc_approval.py       # examples/plc_approval: no signature, no write; tampering caught
 │   ├── test_glyph.py              # Shortcode encode/decode, checksum, sigil render
 │   ├── test_watermark.py          # Payload framing, sync, spread-spectrum layer
@@ -77,6 +78,8 @@ etch/
 ├── examples/
 │   ├── dooh_demo.py               # End-to-end: anchor N plays, query back, verify
 │   ├── dooh_reference_player.py   # Drives a real Etch endpoint, writes bundles
+│   ├── approval/                  # Shared by the two demos below: gateway, local server, page
+│   ├── code_approval/             # Agent changes a PLC program in git, a person signs the diff, gateway moves main
 │   └── plc_approval/              # Agent proposes a PLC setpoint, a person signs in Assent, gateway writes it
 │                                  #   plc.py (Modbus sim), gateway.py, verify.py (standalone), server.py + page
 ├── deploy/

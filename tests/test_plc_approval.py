@@ -17,6 +17,7 @@ import httpx
 import pytest
 
 from etch import assent_agent
+from examples.approval import gateway as base
 from examples.plc_approval import gateway as gw_mod
 from examples.plc_approval import plc
 from examples.plc_approval.verify import verify
@@ -126,7 +127,7 @@ async def test_a_signature_that_comes_too_late_does_nothing(rig, monkeypatch, ho
     if how == "reject":
         await gw.reject()
     else:
-        monkeypatch.setattr(gw_mod, "APPROVAL_WINDOW_S", -1)
+        monkeypatch.setattr(base, "APPROVAL_WINDOW_S", -1)
     await sign(client, change)
     await gw.poll_approval()
     assert oven.setpoint == 3650
@@ -235,6 +236,11 @@ async def test_every_kind_of_tampering_is_caught(rig):
     def edit_and_rechain(e):
         _edit(e["records"][-1], after=371.0)
         _rechain(e)
+    # Even with the gateway's keys, a log can't be made to start over so that a change goes missing.
+    def start_over(e):
+        e["records"].append(copy.deepcopy(e["records"][0]))
+        _rechain(e)
+    assert broken(start_over, root=None)
     assert broken(edit_and_rechain, root=None)  # hashes agree again; the gateway's signature does not
 
 

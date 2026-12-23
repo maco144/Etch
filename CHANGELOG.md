@@ -9,9 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **PLC code approval demo** (`examples/code_approval`). An agent changes a PLC program in git, a person signs for the
+  exact lines, and only then does `main` move. `verify.py --program <file>` says who approved that exact file, or that
+  nobody did. Both approval demos now share `examples/approval`.
+- **`text_to_pdf(diff=...)`** puts a code diff in a sign-off document with its spacing intact.
 - **Sample debrief page** (`site/debrief`, https://etch.locker/debrief/). A fictional night-shift debrief with a real
   receipt on the public chain. Visitors edit any line, or forge the receipt, and their browser shows it was caught.
   Never edit `debrief.json`: its stamp is permanent, and `tests/test_debrief.py` fails if the files drift from it.
+
+### Fixed
+
+- **The evidence checkers accepted a log that starts over partway through**, which someone holding the gateway's keys
+  could have used to hide a change. `verify.py` and the replay page now reject it.
 
 ## [0.4.0] — 2026-12-22
 

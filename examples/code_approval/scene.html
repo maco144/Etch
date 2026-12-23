@@ -1,0 +1,77 @@
+<style>
+  .code { margin:18px -26px 0; padding:10px 0 12px; border-top:1px solid #2b3954; overflow-x:auto }
+  .code table { border-collapse:collapse; min-width:100%; font:15px/1.6 ui-monospace, "Cascadia Mono", Consolas, monospace }
+  .code td { padding:0 12px 0 0; white-space:pre } .code td:nth-child(1) { width:1%; padding-left:26px; text-align:right; color:#8593ae; user-select:none }
+  .code td:nth-child(2) { width:1%; font-weight:700 }
+  .code tr.del { background:#4a2322; color:#ffc4b0 } .code tr.add { background:#1f3f7a; color:#fff }
+  .panel header b.name { font-size:26px; line-height:1.2 } .panel header b.none { color:#ff9a78 }
+  .panel header a { color:#c9d8f5 }
+  @media (max-width:860px) { .code { margin:14px -16px 0 } .code td:nth-child(1) { padding-left:12px } .code table { font-size:13px } }
+</style>
+
+<h1>The agent writes the code. A person signs it. Then it’s released.</h1>
+<p class="lede">The gateway holds every change to this PLC program until someone signs for the exact lines, and keeps evidence that shows who approved any version, without trusting the gateway.</p>
+
+<section class="panel" aria-label="The released PLC program">
+  <header>
+    <div class="where"><h2 id="file"></h2><p id="view"></p></div>
+    <p>Released version <b class="name" id="commit"></b></p>
+    <p>Approved by <b class="name" id="by"></b></p>
+  </header>
+  <div class="code" tabindex="0" role="region" aria-label="Program text"><table><tbody id="code"></tbody></table></div>
+</section>
+
+<script>
+const short = id => id.slice(0, 10);
+const SCENE = {
+  jump: "Have the agent push to main anyway", bypass: "Edit it on the server", edit: "Edit one line of code, then check",
+  idle: "The agent suggests changes to the program and pushes them to its own branch. It can't push to main.",
+  unchanged: "The released version did not change.",
+  real: "The agent is a script, and nothing is loaded onto a PLC: the demo ends at the released version in git. The git repo and its hook, the signature, encryption and chain are real.",
+  ready: s => s.released.commit,
+  step: c => c.reason.split(". ")[0],
+  why: c => c.reason.split(". ").slice(1).join(". "),
+  done: c => `${signer(c.signer)} signed, and the gateway released ${short(c.after)}.`,
+  lines: {
+    baseline: r => `Gateway started with ${short(r.commit)} released`,
+    proposal: r => `Agent proposed ${short(r.after)}: ${r.reason.split(". ")[0]}`,
+    approved: r => `${signer(r.signer)} signed for ${short(r.will_write)}`,
+    written: r => `Gateway released ${short(r.after)}`,
+    unapproved_change: r => `Unapproved change: ${short(r.after)} was released without the gateway`,
+  },
+  render(s) {
+    const { commit, program } = s.released, c = s.change;
+    const pending = c && ["waiting", "writing"].includes(c.state) && c.before === commit;
+    const last = s.records.findLast(r => ["baseline", "written", "unapproved_change"].includes(r.kind) && (r.after || r.commit) === commit);
+    const approval = last?.kind === "written" && s.records.findLast(r => r.kind === "approved" && r.change_id === last.change_id);
+    $("file").textContent = s.file; $("commit").textContent = short(commit);
+    $("by").textContent = approval ? signer(approval.signer) : last?.kind === "unapproved_change" ? "nobody" : "not in this log";
+    $("by").className = "name" + (last?.kind === "unapproved_change" ? " none" : "");
+    // Before anything is signed, show what the last release changed; while waiting, what would change.
+    const shown = pending ? c.id : commit;
+    $("view").textContent = pending ? "Marked lines are proposed. They aren't released." : last?.diff ? "Marked lines are what the last release changed." : "Nothing has changed yet.";
+    if (this.shown === shown) return;
+    this.shown = shown;
+    const record = pending ? s.records.find(r => r.kind === "proposal" && r.change_id === c.id) : last;
+    $("code").replaceChildren(...rows(program, record?.diff || "", !pending).map(([n, mark, text]) => {
+      const tr = document.createElement("tr"); tr.className = { "+": "add", "-": "del" }[mark] || "";
+      for (const cell of [n, mark, text]) { const td = document.createElement("td"); td.textContent = cell; tr.append(td); }
+      return tr; }));
+  },
+};
+/** The whole program with a unified diff laid over it. `applied` says whether the program already includes the diff. */
+function rows(program, diff, applied) {
+  const lines = program.replace(/\n$/, "").split("\n"), out = [];
+  let old = 1, now = 1, at = 0;  // line numbers on each side, and how far into `lines` we are
+  const keep = () => { out.push([now++, "", lines[at++]]); old++; };
+  for (const line of diff.split("\n").slice(2)) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+    if (hunk) { while (at < lines.length && (applied ? now < +hunk[2] : old < +hunk[1])) keep(); }
+    else if (line[0] === "+") { out.push([now++, "+", line.slice(1)]); if (applied) at++; }
+    else if (line[0] === "-") { out.push(["", "-", line.slice(1)]); old++; if (!applied) at++; }
+    else if (at < lines.length) keep();
+  }
+  while (at < lines.length) keep();
+  return out;
+}
+</script>

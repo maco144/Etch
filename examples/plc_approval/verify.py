@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Check a PLC evidence file offline. No server, no Etch code: the standard library plus `cryptography`.
+"""Check an evidence file from the PLC setpoint or PLC code demo offline. No server, no Etch code: the standard library plus `cryptography`.
 
     python verify.py evidence.json --root <chain root you were given separately>
+    python verify.py evidence.json --root <root> --program JamDetect.st     # who approved this exact file?
 
 Without --root this proves the file agrees with itself. Someone who controls the gateway could rebuild
 the whole file and still pass that. A root you saved earlier is what catches them.
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import difflib
 import hashlib
 import json
 import sys
@@ -78,6 +80,31 @@ def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str,
         return False
 
 
+def program_diff(before: str, after: str) -> str:
+    """The changed lines, as the approver saw them."""
+    return "\n".join(difflib.unified_diff(before.split("\n"), after.split("\n"), "before", "after", lineterm=""))
+
+
+def program_problems(record: dict[str, Any], programs: dict[str, str]) -> list[str]:
+    """For code: are the full programs in the file, and is the recorded diff really the difference?"""
+    wanted = [record[k] for k in ("sha256", "before_sha256", "after_sha256") if k in record]
+    texts = [programs.get(digest) for digest in wanted]
+    if None in texts:
+        return ["the program text is missing from the file"]
+    if any(sha256(text) != digest for text, digest in zip(texts, wanted, strict=True)):
+        return ["the program text was altered"]
+    if "diff" in record and record["diff"] != program_diff(*texts):
+        return ["the lines shown for approval are not the lines that changed"]
+    return []
+
+
+def approver_for(change_id: str, history: list[dict]) -> dict | None:
+    """The approver whose passkey was required when this change was sent out."""
+    sent = next((i for i, r in enumerate(history)
+                 if r["kind"] == "approval_requested" and r["change_id"] == change_id), 0)
+    return next((r for r in reversed(history[:sent]) if r["kind"] == "approver_registered"), None)
+
+
 def check_write(written: dict, history: list[dict], times: dict[str, float], approvals: dict) -> list[str]:
     """Everything that must be true before a write counts as approved by a person."""
     cid = written["change_id"]
@@ -100,9 +127,10 @@ def check_write(written: dict, history: list[dict], times: dict[str, float], app
         problems.append("the signed document was altered")
     if not proposal["after"] == approved["will_write"] == written["after"] or proposal["before"] != written["before"]:
         problems.append("the value written is not the value that was approved")
+    if proposal.get("after_sha256") != written.get("after_sha256"):
+        problems.append("the program released is not the program that was approved")
     # The approver on record when this was sent out. Once there is one, nobody else's signature will do.
-    before = history[:history.index(requested)]
-    approver = next((r for r in reversed(before) if r["kind"] == "approver_registered"), None)
+    approver = approver_for(cid, history)
     if approver and not passkey_ok(files.get("approver_passkey"), approver, requested["document_id"],
                                    requested["document_sha256"]):
         problems.append(f"it was not signed with {approver['name']}'s registered passkey")
@@ -117,14 +145,19 @@ def check_write(written: dict, history: list[dict], times: dict[str, float], app
 
 
 def verify(evidence: dict[str, Any], root: str | None = None) -> dict[str, Any]:
-    """Return {ok, problems, steps, approved_writes, unapproved_changes, root_checked, after_root}."""
+    """Return {ok, problems, steps, approved_writes, unapproved_changes, root_checked, after_root}.
+
+    For code, also ``releases``: every version that was live, oldest first, and who approved it.
+    """
     problems: list[str] = []
     steps: list[dict[str, Any]] = []
     history: list[dict[str, Any]] = []
     times: dict[str, float] = {}
     keys: dict[str, dict[str, str]] = {}
     prev_root, root_at = GENESIS, None
-    setpoint: float | None = None
+    code = evidence.get("format") == "etch-code-evidence/1"
+    live: float | str | None = None  # the setpoint, or the released commit
+    releases: list[dict[str, Any]] = []
     approved_writes, unapproved = [], []
 
     for i, entry in enumerate(evidence["records"]):
@@ -142,17 +175,19 @@ def verify(evidence: dict[str, Any], root: str | None = None) -> dict[str, Any]:
             keys = record.get("keys", {})
             if kind != "baseline":
                 found.append("the file does not start at the baseline record")
+        elif kind == "baseline":
+            found.append("the log starts over here, which could hide a change")
         key = keys.get("agent" if kind == "proposal" else "gateway", {})
         if record["key_id"] != key.get("id") or not signature_ok(
                 key.get("public", ""), entry["signed_json"], entry["signature"]):
             found.append("the signature on it is not valid")
 
         if kind == "baseline":
-            setpoint = record["setpoint"]
+            live = record["commit" if code else "setpoint"]
         elif kind in ("written", "unapproved_change"):
-            if record["before"] != setpoint:
-                found.append("a setpoint change is missing before it")
-            setpoint = record["after"]
+            if record["before"] != live:
+                found.append(f"a {'release' if code else 'setpoint change'} is missing before it")
+            live = record["after"]
             if kind == "written":
                 wrong = check_write(record, history, times, evidence["approvals"])
                 found += wrong
@@ -160,6 +195,16 @@ def verify(evidence: dict[str, Any], root: str | None = None) -> dict[str, Any]:
                     approved_writes.append(record)
             else:
                 unapproved.append(record)
+        if code and kind in ("baseline", "proposal", "written", "unapproved_change"):
+            found += program_problems(record, evidence["programs"])
+            if kind != "proposal":
+                approver = approver_for(record["change_id"], history) if kind == "written" else None
+                typed = next((r["signer"] for r in reversed(history) if r["kind"] == "approved"
+                              and r["change_id"] == record.get("change_id")), None) or {}
+                releases.append({"commit": live, "sha256": record.get("after_sha256") or record["sha256"],
+                                 "at": record["at"], "how": kind,
+                                 "by": f"{approver['name']}'s registered passkey" if approver else
+                                 f"someone who gave the name {typed.get('name') or typed.get('email') or 'nobody'}"})
         times[digest] = proof["timestamp"]
         history.append({**record, "_hash": digest})
         steps.append({"index": i, "kind": kind, "problems": found})
@@ -171,15 +216,38 @@ def verify(evidence: dict[str, Any], root: str | None = None) -> dict[str, Any]:
         problems.append("the chain never reaches the root you were given: history was rewritten or cut short")
     return {
         "ok": not problems, "problems": problems, "steps": steps,
-        "approved_writes": approved_writes, "unapproved_changes": unapproved,
+        "approved_writes": approved_writes, "unapproved_changes": unapproved, "releases": releases,
         "root_checked": bool(root), "after_root": len(steps) - 1 - root_at if root_at is not None else None,
     }
+
+
+def shown(value: float | str) -> str:
+    return value[:10] if isinstance(value, str) else f"{value:g}"
+
+
+def when(record: dict[str, Any]) -> str:
+    return datetime.fromisoformat(record["at"]).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def who_approved(releases: list[dict[str, Any]], program: bytes) -> tuple[bool, str]:
+    """Was this exact file ever live, and did a person approve it? Newest match wins."""
+    at = next((i for i in reversed(range(len(releases))) if releases[i]["sha256"] == sha256(program)), None)
+    if at is None:
+        return False, "this file was never a released version"
+    release = releases[at]
+    state = "the current version" if at == len(releases) - 1 else "an older version, since replaced"
+    if release["how"] == "baseline":
+        return True, f"{state}. It was already live when the log started, so the log has no approval for it"
+    if release["how"] == "unapproved_change":
+        return False, f"{state}. NOBODY APPROVED IT. Seen {when(release)}"
+    return True, f"{state}. Approved by {release['by']}, released {when(release)}"
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("evidence", type=Path)
     ap.add_argument("--root", help="chain root you received separately from this file")
+    ap.add_argument("--program", type=Path, help="a PLC program file: say who approved this exact version")
     args = ap.parse_args()
     try:
         result = verify(json.loads(args.evidence.read_text()), args.root)
@@ -187,12 +255,11 @@ def main() -> int:
         print(f"FAILED: not a readable evidence file ({type(exc).__name__}: {exc})")
         return 1
 
-    for w in result["approved_writes"]:
-        when = datetime.fromisoformat(w["at"]).strftime("%Y-%m-%d %H:%M:%S UTC")
-        print(f"approved    {w['before']:g} -> {w['after']:g} {w['unit']}  {w['tag']}  {when}")
-    for w in result["unapproved_changes"]:
-        when = datetime.fromisoformat(w["at"]).strftime("%Y-%m-%d %H:%M:%S UTC")
-        print(f"UNAPPROVED  {w['before']:g} -> {w['after']:g} {w['unit']}  {w['tag']}  seen {when}")
+    for label, seen, rows in (("approved  ", "", result["approved_writes"]),
+                              ("UNAPPROVED", "seen ", result["unapproved_changes"])):
+        for w in rows:
+            unit = f" {w['unit']}" if "unit" in w else ""
+            print(f"{label}  {shown(w['before'])} -> {shown(w['after'])}{unit}  {w['tag']}  {seen}{when(w)}")
     for p in result["problems"]:
         print(f"problem     {p}")
     n = len(result["steps"])
@@ -204,6 +271,10 @@ def main() -> int:
         print("No --root given, so this only shows the file agrees with itself.")
     elif result["after_root"]:
         print(f"{result['after_root']} record(s) came after your root and are not covered by it.")
+    if args.program:
+        approved, answer = who_approved(result["releases"], args.program.read_bytes())
+        print(f"\n{args.program.name}: {answer}")
+        return 0 if approved else 1
     return 0
 
 

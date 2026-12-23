@@ -104,7 +104,9 @@ MARGIN = 72
 BODY_SIZE = 11
 TITLE_SIZE = 16
 META_SIZE = 9
+CODE_SIZE = 9
 LEADING = 1.45
+CODE_COLS = int((PAGE_W - 2 * MARGIN) / (CODE_SIZE * 0.6))  # Courier is 0.6 em wide
 
 # Helvetica advance widths (1/1000 em) for printable ASCII, from the standard AFM.
 _HELV_W = [
@@ -159,8 +161,12 @@ def text_to_pdf(
     requested_by: str | None = None,
     signer_name: str | None = None,
     created_at: datetime | None = None,
+    diff: str | None = None,
 ) -> bytes:
-    """Render a sign-off document. Deterministic for a given input and ``created_at``."""
+    """Render a sign-off document. Deterministic for a given input and ``created_at``.
+
+    ``diff`` goes below the body in a fixed-width font, spacing kept, with added and removed lines in bold.
+    """
     created_at = created_at or datetime.now(UTC)
     usable = PAGE_W - 2 * MARGIN
 
@@ -176,6 +182,10 @@ def text_to_pdf(
     for line in _wrap(body.strip(), BODY_SIZE, usable):
         items.append(("F1", BODY_SIZE, line, 18 if first_body else 0))
         first_body = False
+    for i, line in enumerate(diff.rstrip("\n").split("\n") if diff else []):
+        font = "F4" if line.startswith(("+", "-")) else "F3"
+        for at in range(0, max(len(line), 1), CODE_COLS):
+            items.append((font, CODE_SIZE, line[at:at + CODE_COLS], 14 if i == at == 0 else 0))
 
     # Signature block. Kept together on one page by the paginator.
     block = [
@@ -216,6 +226,11 @@ def text_to_pdf(
     pages_obj = add(b"")
     f1 = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
     f2 = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+    fonts = b"/F1 %d 0 R /F2 %d 0 R" % (f1, f2)
+    if diff:
+        for name, base in ((b"F3", b"Courier"), (b"F4", b"Courier-Bold")):
+            fonts += b" /%s %d 0 R" % (name, add(
+                b"<< /Type /Font /Subtype /Type1 /BaseFont /%s /Encoding /WinAnsiEncoding >>" % base))
     kids = []
     for page in pages:
         ops = []
@@ -226,8 +241,8 @@ def text_to_pdf(
         content = add(b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream))
         kids.append(add(
             b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 %d %d] /Contents %d 0 R "
-            b"/Resources << /Font << /F1 %d 0 R /F2 %d 0 R >> >> >>"
-            % (pages_obj, PAGE_W, PAGE_H, content, f1, f2)
+            b"/Resources << /Font << %s >> >> >>"
+            % (pages_obj, PAGE_W, PAGE_H, content, fonts)
         ))
     objects[catalog - 1] = b"<< /Type /Catalog /Pages %d 0 R >>" % pages_obj
     objects[pages_obj - 1] = b"<< /Type /Pages /Kids [%s] /Count %d >>" % (

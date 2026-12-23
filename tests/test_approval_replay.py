@@ -64,6 +64,7 @@ def _cases():
     yield case(lambda e: files(e)["assent_proof"].update(payload_json='{"record_hash": "x"}'))
     yield case(lambda e: e["approvals"].clear())
     yield case(lambda e: e["records"].clear())
+    yield case(lambda e: e["records"].append(e["records"][0]))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's checker")

@@ -199,6 +199,14 @@ class TestTextToPdf:
                 break
             assert pdf[int(row[:10]):].startswith(b"%d 0 obj" % n)
 
+    def test_diff_keeps_its_spacing_and_loses_nothing(self):
+        long = "+" + "x" * 200
+        pdf = agent.text_to_pdf("T", "Body", diff=f"-    a := 1;\n+        a := 2;\n{long}")
+        assert b"(-    a := 1;)" in pdf and b"(+        a := 2;)" in pdf and b"/Courier" in pdf
+        drawn = b"".join(line.split(b"(", 1)[1].rsplit(b")", 1)[0] for line in pdf.split(b"\n") if b"xxx" in line)
+        assert drawn.decode() == long
+        assert b"/Courier" not in agent.text_to_pdf("T", "Body")
+
     def test_escapes_and_non_latin(self):
         pdf = agent.text_to_pdf("a (b) \\c", "café — ☃")
         assert b"(a \\(b\\) \\\\c)" in pdf

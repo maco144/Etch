@@ -134,7 +134,7 @@ export async function verify(evidence, root) {
     if (i === 0) {
       keys = record.keys ?? {};
       if (kind !== "baseline") found.push("the file does not start at the baseline record");
-    }
+    } else if (kind === "baseline") found.push("the log starts over here, which could hide a change");
     const key = keys[kind === "proposal" ? "agent" : "gateway"] ?? {};
     if (record.key_id !== key.id || (ed25519 && !(await signatureOk(key.public ?? "", entry.signed_json, entry.signature))))
       found.push("the signature on it is not valid");
