@@ -84,6 +84,38 @@ async function passkeyOk(passkey, approver, documentId, documentSha256) {
   }
 }
 
+/** Does this diff, as the approver saw it, turn one text into the other? Every changed line has to be in it. */
+function diffFits(diff, before, after) {
+  if (before === after) return diff === "";
+  const [from, to, body] = [before.split("\n"), after.split("\n"), diff.split("\n")];
+  if (body[0] !== "--- before" || body[1] !== "+++ after") return false;
+  let [i, j] = [0, 0];
+  for (const line of body.slice(2)) {
+    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@$/);
+    if (hunk) { while (i < hunk[1] - 1) if (from[i++] !== to[j++]) return false; }
+    else if (line[0] === "-") { if (from[i++] !== line.slice(1)) return false; }
+    else if (line[0] === "+") { if (to[j++] !== line.slice(1)) return false; }
+    else if (line[0] !== " " || from[i++] !== line.slice(1) || to[j++] !== line.slice(1)) return false;
+  }
+  return from.slice(i).join("\n") === to.slice(j).join("\n") && from.length - i === to.length - j;
+}
+
+/** For code: are the full programs in the file, and is the recorded diff really the difference? */
+async function programProblems(record, programs) {
+  const wanted = ["sha256", "before_sha256", "after_sha256"].filter((k) => k in record).map((k) => record[k]);
+  if (wanted.some((d) => !Object.hasOwn(programs, d))) return ["the program text is missing from the file"];
+  const texts = wanted.map((d) => programs[d]);
+  for (const [i, text] of texts.entries()) if ((await sha256(text)) !== wanted[i]) return ["the program text was altered"];
+  if ("diff" in record && !diffFits(record.diff, ...texts)) return ["the lines shown for approval are not the lines that changed"];
+  return [];
+}
+
+/** The approver whose passkey was required when this change was sent out. */
+function approverFor(changeId, history) {
+  const sent = history.findIndex((r) => r.kind === "approval_requested" && r.change_id === changeId);
+  return history.slice(0, Math.max(sent, 0)).findLast((r) => r.kind === "approver_registered");
+}
+
 /** Everything that must be true before a write counts as approved by a person. */
 async function writeProblems(written, history, times, approvals) {
   const mine = {};
@@ -103,7 +135,9 @@ async function writeProblems(written, history, times, approvals) {
   if (signedHash !== approved.signed_pdf_sha256) problems.push("the signed document was altered");
   if (!same(proposal.after, approved.will_write, written.after) || proposal.before !== written.before)
     problems.push("the value written is not the value that was approved");
-  const approver = history.slice(0, history.indexOf(requested)).findLast((r) => r.kind === "approver_registered");
+  if (proposal.after_sha256 !== written.after_sha256)
+    problems.push("the program released is not the program that was approved");
+  const approver = approverFor(written.change_id, history);
   if (approver && !(await passkeyOk(files.approver_passkey, approver, requested.document_id, requested.document_sha256)))
     problems.push(`it was not signed with ${approver.name}'s registered passkey`);
   const proof = files.assent_proof;
@@ -115,11 +149,13 @@ async function writeProblems(written, history, times, approvals) {
   return problems;
 }
 
-/** Returns { ok, problems, count, approved, unapproved, gatewaySignaturesChecked }. */
+/** Returns { ok, problems, count, approved, unapproved, gatewaySignaturesChecked, releases }.
+ *  For code, releases lists every version that was live, oldest first, and who approved it. */
 export async function verify(evidence, root) {
   const [problems, history, times] = [[], [], {}];
   const ed25519 = await hasEd25519();
-  let [keys, prevRoot, rootSeen, setpoint, approved, unapproved] = [{}, GENESIS, false, null, 0, 0];
+  const code = evidence.format === "etch-code-evidence/1", releases = [];
+  let [keys, prevRoot, rootSeen, live, approved, unapproved] = [{}, GENESIS, false, null, 0, 0];
 
   for (const [i, entry] of evidence.records.entries()) {
     const { proof } = entry;
@@ -139,15 +175,20 @@ export async function verify(evidence, root) {
     if (record.key_id !== key.id || (ed25519 && !(await signatureOk(key.public ?? "", entry.signed_json, entry.signature))))
       found.push("the signature on it is not valid");
 
-    if (kind === "baseline") setpoint = record.setpoint;
+    if (kind === "baseline") live = code ? record.commit : record.setpoint;
     else if (kind === "written" || kind === "unapproved_change") {
-      if (record.before !== setpoint) found.push("a setpoint change is missing before it");
-      setpoint = record.after;
+      if (record.before !== live) found.push(`a ${code ? "release" : "setpoint change"} is missing before it`);
+      live = record.after;
       if (kind === "written") {
         const wrong = await writeProblems(record, history, times, evidence.approvals);
         found.push(...wrong);
         if (!wrong.length) approved += 1;
       } else unapproved += 1;
+    }
+    if (code && ["baseline", "proposal", "written", "unapproved_change"].includes(kind)) {
+      found.push(...await programProblems(record, evidence.programs));
+      if (kind !== "proposal") releases.push({ commit: live, sha256: record.after_sha256 ?? record.sha256, at: record.at,
+        how: kind, approver: kind === "written" ? approverFor(record.change_id, history)?.name : undefined });
     }
     times[hash] = proof.timestamp;
     history.push({ ...record, _hash: hash });
@@ -156,13 +197,24 @@ export async function verify(evidence, root) {
   if (!history.length) problems.push("the file has no records");
   if (root && !rootSeen)
     problems.push("the chain never reaches the root you were given: history was rewritten or cut short");
-  return { ok: !problems.length, problems, count: history.length, approved, unapproved, gatewaySignaturesChecked: ed25519 };
+  return { ok: !problems.length, problems, count: history.length, approved, unapproved, gatewaySignaturesChecked: ed25519, releases };
 }
 
-/** Three ways someone might doctor the file. Each returns a changed copy. */
+/** The newest release that is exactly this text, or undefined if it was never released. */
+export async function findRelease(releases, text) {
+  const digest = await sha256(text);
+  return releases.findLast((r) => r.sha256 === digest);
+}
+
+/** Ways someone might doctor the file. Each returns a changed copy. */
 export const TAMPER = {
   number(evidence) {
     return editLast(evidence, "written", (r) => ({ ...r, after: 378 }));
+  },
+  code(evidence) {
+    const copy = structuredClone(evidence);
+    for (const digest in copy.programs) copy.programs[digest] = copy.programs[digest].replace("T#1200ms", "T#5000ms");
+    return copy;
   },
   signer(evidence) {
     const copy = structuredClone(evidence);

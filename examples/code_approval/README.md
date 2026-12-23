@@ -3,6 +3,8 @@
 An AI agent changes a PLC program. A person signs for the exact lines. Only then does it become the released version,
 and anyone can later take a program file and ask who approved it.
 
+See a recorded run at https://etch.locker/approval/code/.
+
 ```bash
 pip install -e ".[qr]"
 python -m examples.code_approval.server      # from the repo root, then open http://localhost:8200

@@ -88,7 +88,8 @@ etch/
 ├── site/
 │   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)
 │   ├── fonts/              # JetBrains Mono (OFL), self-hosted
-│   ├── approval/           # Replay of a recorded PLC approval run; verify.js mirrors examples/plc_approval/verify.py
+│   ├── approval/           # Replay of a recorded PLC approval run; verify.js mirrors examples/plc_approval/verify.py;
+│   │                       #   code/ is the same for the PLC code demo
 │   └── assent/             # Built React SPA (output of `vite build` in assent-app/)
 ├── .github/workflows/
 │   ├── ci.yml              # Test matrix: Python 3.11/3.12/3.13, ruff lint, assent-frontend (tsc + vite build)

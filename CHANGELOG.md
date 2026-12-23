@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Code approval replay page** (`site/approval/code`, https://etch.locker/approval/code/). Steps through a recorded run of
+  the code demo, and says who approved any version of the program a visitor types in.
 - **PLC code approval demo** (`examples/code_approval`). An agent changes a PLC program in git, a person signs for the
   exact lines, and only then does `main` move. `verify.py --program <file>` says who approved that exact file, or that
   nobody did. Both approval demos now share `examples/approval`.
