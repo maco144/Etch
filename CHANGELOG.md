@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was
+  tapped, and that tap added a second one. Every page now shows its fields, and a request to a registered approver
+  never gets a second box.
 - **The evidence checkers accepted a log that starts over partway through**, which someone holding the gateway's keys
   could have used to hide a change. `verify.py` and the replay page now reject it.
 

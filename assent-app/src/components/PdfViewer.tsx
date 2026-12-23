@@ -12,7 +12,9 @@ interface Props {
   onPageChange: (page: number) => void;
   onDocumentReady: (doc: { numPages: number; pages: Map<number, RenderedPage>; doc: PdfDocProxy }) => void;
   onPageClick?: (page: number, xPct: number, yPct: number) => void;
-  children?: React.ReactNode;
+  /** The fields on one page. Called for every page: a box that only showed on the active page would be invisible
+   *  until the signer tapped there. */
+  renderOverlays: (page: RenderedPage) => React.ReactNode;
 }
 
 /**
@@ -26,7 +28,7 @@ export default function PdfViewer({
   onPageChange,
   onDocumentReady,
   onPageClick,
-  children,
+  renderOverlays,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [rendered, setRendered] = useState<Map<number, RenderedPage>>(new Map());
@@ -103,7 +105,7 @@ export default function PdfViewer({
             onActivate={() => onPageChange(n)}
             onClick={onPageClick}
           >
-            {n === activePage ? children : null}
+            {renderOverlays(rp)}
           </PageCanvas>
         );
       })}

@@ -60,6 +60,7 @@ const TEXT_FIELD_FONT_PT = 12;
 
 const DEFAULT_STAMP_WIDTH_PT = 200;
 const DEFAULT_STAMP_HEIGHT_PT = 68;
+const TAP_SLOP_PX = 24;
 const DEFAULT_STAMP_MARGIN_PT = 24;
 
 export default function Sign() {
@@ -277,9 +278,7 @@ export default function Sign() {
     return attempt;
   };
 
-  // --- 3. Placement on the active page -----------------------------------
-
-  const currentPage = pagesByNumber.get(activePage);
+  // --- 3. Placement ------------------------------------------------------
 
   const handlePlace = useCallback(
     (page: number, xPct: number, yPct: number) => {
@@ -775,101 +774,82 @@ export default function Sign() {
     );
   };
 
-  // --- Memoized field pixel positions ------------------------------------
+  const handlePageClick = (page: number, xPct: number, yPct: number) => {
+    if (approver && placementMode === "signature" && signatureFields.length) {
+      // A request to one approver needs one approval, so never add a second box. On a phone the box is
+      // small: a tap just beside it means the box.
+      const target = pagesByNumber.get(page);
+      const near = target && signatureFields.find((f) => {
+        const slop = TAP_SLOP_PX * (target.widthPt / target.widthPx);
+        const [x, y] = [xPct * target.widthPt, yPct * target.heightPt];
+        return f.page === page && x > f.x - slop && x < f.x + f.width + slop && y > f.y - slop && y < f.y + f.height + slop;
+      });
+      if (near && !busyMsg) startDrawnSignature(near.id);
+      return;
+    }
+    handlePlace(page, xPct, yPct);
+  };
 
-  const signatureOverlaysForActive = useMemo(() => {
-    if (!currentPage) return null;
-    // Past placing, an unsigned suggestion is just going to be dropped — don't show it.
-    const onPage = signatureFields.filter(
-      (f) => f.page === activePage && (stage.step === "placing" || !f.suggested),
-    );
-    if (!onPage.length) return null;
+  // --- Fields on one page --------------------------------------------------
+
+  // Signature boxes first so they sit UNDER any text fields in the UI — you can always still see a
+  // filled-in text value even if a signature box overlaps it. Flatten renders them in the same
+  // under/over order in the final PDF.
+  const renderOverlays = (page: RenderedPage) => {
+    const editable = stage.step === "placing";
+    const size = {
+      pageWidthPx: page.widthPx,
+      pageHeightPx: page.heightPx,
+      pageWidthPt: page.widthPt,
+      pageHeightPt: page.heightPt,
+      editable,
+    };
+    const here = (f: { page: number }) => f.page === page.pageNumber;
     return (
       <>
-        {onPage.map((f) => (
+        {/* Past placing, an unsigned suggestion is just going to be dropped — don't show it. */}
+        {signatureFields.filter((f) => here(f) && (editable || !f.suggested)).map((f) => (
           <SignatureField
             key={f.id}
             field={f}
-            pageWidthPx={currentPage.widthPx}
-            pageHeightPx={currentPage.heightPx}
-            pageWidthPt={currentPage.widthPt}
-            pageHeightPt={currentPage.heightPt}
-            editable={stage.step === "placing"}
+            {...size}
             onChange={(rect) => updateSignatureField(f.id, rect)}
             onSign={() => startDrawnSignature(f.id)}
             onRemove={() => removeSignatureField(f.id)}
           />
         ))}
-      </>
-    );
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signatureFields, currentPage, activePage, stage.step]);
-
-  const textOverlaysForActive = useMemo(() => {
-    if (!currentPage) return null;
-    const onPage = textFields.filter((tf) => tf.page === activePage);
-    if (!onPage.length) return null;
-    return (
-      <>
-        {onPage.map((tf) => (
+        {textFields.filter(here).map((tf) => (
           <TextFieldOverlay
             key={tf.id}
             field={tf}
-            pageWidthPx={currentPage.widthPx}
-            pageHeightPx={currentPage.heightPx}
-            pageWidthPt={currentPage.widthPt}
-            pageHeightPt={currentPage.heightPt}
-            editable={stage.step === "placing"}
+            {...size}
             autoFocus={tf.id === autoFocusTextId}
             onChange={updateTextField}
             onRemove={removeTextField}
           />
         ))}
-      </>
-    );
-  }, [textFields, currentPage, activePage, stage.step, autoFocusTextId, updateTextField, removeTextField]);
-
-  const checkboxOverlaysForActive = useMemo(() => {
-    if (!currentPage) return null;
-    const onPage = checkboxes.filter((c) => c.page === activePage);
-    if (!onPage.length) return null;
-    return (
-      <>
-        {onPage.map((c) => (
+        {checkboxes.filter(here).map((c) => (
           <CheckboxFieldOverlay
             key={c.id}
             field={c}
-            pageWidthPx={currentPage.widthPx}
-            pageHeightPx={currentPage.heightPx}
-            pageWidthPt={currentPage.widthPt}
-            pageHeightPt={currentPage.heightPt}
-            editable={stage.step === "placing"}
+            {...size}
             onToggle={toggleCheckbox}
             onChange={updateCheckbox}
             onRemove={removeCheckbox}
           />
         ))}
+        {stampEnabled && stampField && here(stampField) && (
+          <StampFieldOverlay
+            field={stampField}
+            {...size}
+            verifyUrl={`${window.location.origin}${verifyPath(documentId)}`}
+            onChange={updateStampField}
+            onRemove={() => setStampEnabled(false)}
+          />
+        )}
       </>
     );
-  }, [checkboxes, currentPage, activePage, stage.step, toggleCheckbox, updateCheckbox, removeCheckbox]);
-
-  const stampOverlayForActive = useMemo(() => {
-    if (!stampEnabled || !stampField || !currentPage) return null;
-    if (stampField.page !== activePage) return null;
-    return (
-      <StampFieldOverlay
-        field={stampField}
-        pageWidthPx={currentPage.widthPx}
-        pageHeightPx={currentPage.heightPx}
-        pageWidthPt={currentPage.widthPt}
-        pageHeightPt={currentPage.heightPt}
-        editable={stage.step === "placing"}
-        verifyUrl={`${window.location.origin}${verifyPath(documentId)}`}
-        onChange={updateStampField}
-        onRemove={() => setStampEnabled(false)}
-      />
-    );
-  }, [stampEnabled, stampField, currentPage, activePage, stage.step, documentId, updateStampField]);
+  };
 
   // --- Render ------------------------------------------------------------
 
@@ -908,17 +888,9 @@ export default function Sign() {
               };
             });
           }}
-          onPageClick={stage.step === "placing" ? handlePlace : undefined}
-        >
-          {/* Signature placeholder first so it sits UNDER any text fields in
-             the UI — you can always still see a filled-in text value even if
-             a signature box overlaps it. Flatten renders them in the same
-             under/over order in the final PDF. */}
-          {signatureOverlaysForActive}
-          {textOverlaysForActive}
-          {checkboxOverlaysForActive}
-          {stampOverlayForActive}
-        </PdfViewer>
+          onPageClick={stage.step === "placing" ? handlePageClick : undefined}
+          renderOverlays={renderOverlays}
+        />
       </div>
 
       <aside className="space-y-5 lg:sticky lg:top-20 h-fit">
