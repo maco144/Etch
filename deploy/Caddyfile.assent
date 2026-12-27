@@ -43,6 +43,13 @@ etch.locker {
         redir * /assent{uri} 302
     }
 
+    # etch-approvers invites are {base}/enroll/<id>; the SPA's /enroll route lives at the root.
+    handle /enroll/* {
+        root * /opt/etch/site
+        try_files {path} /assent/index.html
+        file_server
+    }
+
     handle /verify/* {
         root * /opt/etch/site
         try_files {path} /assent/index.html
