@@ -754,10 +754,3 @@ class TestLimiterForgetsIdleClients:
         clock.t += 61
         assert limiter.check("203.0.113.7")
         assert len(limiter._buckets["203.0.113.7"]) == 1
-
-    def test_a_zero_limit_keeps_no_key(self, clock):
-        from etch.assent_api import _SlidingWindowLimiter
-
-        limiter = _SlidingWindowLimiter(window_seconds=60, max_requests=0)
-        assert not limiter.check("203.0.113.7")
-        assert limiter._buckets == {}

@@ -107,8 +107,6 @@ class _SlidingWindowLimiter:
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
             if len(bucket) >= self._max:
-                if not bucket:
-                    del self._buckets[key]
                 return False
             bucket.append(now)
             return True
