@@ -446,10 +446,12 @@ async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
                 created_at_exact=entry.created_at,
                 payload_json=entry.payload_json,
             ))
-    except Exception as exc:
+    except BaseException as exc:  # a cancelled save must not leave its leaf behind either
         chain.rollback(entry)
-        logger.warning(f"[Etch] Assent persist failed, leaf {entry.leaf_index} taken back: {exc}")
-        raise HTTPException(status_code=503, detail="Database unavailable")
+        logger.warning(f"[Etch] Assent persist failed, leaf {entry.leaf_index} taken back: {exc!r}")
+        if not isinstance(exc, Exception):
+            raise
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
     logger.info(
         f"[Etch] Assent event {event.event_type} for {event.document_id} "

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 
@@ -128,22 +129,26 @@ class TestStamp:
         assert [e["event_index"] for e in chain["events"]] == [0]
         assert chain["chain_intact"] is True
 
-    async def test_a_failed_save_leaves_no_leaf(self, http: httpx.AsyncClient, monkeypatch):
+    @pytest.mark.parametrize("failure", [RuntimeError("db down"), asyncio.CancelledError()])
+    async def test_a_failed_save_leaves_no_leaf(self, http: httpx.AsyncClient, monkeypatch, failure):
         from etch import assent_api
         first = (await http.post("/v1/assent/stamp", json=_event(document_id="doc_first"))).json()
 
         real_session = assent_api.get_session
-        calls = 0
 
-        def failing_on_write():
-            nonlocal calls
-            calls += 1
-            if calls == 2:  # the count check passes; the save of the row fails
-                raise RuntimeError("db down")
-            return real_session()
-        monkeypatch.setattr(assent_api, "get_session", failing_on_write)
-        res = await http.post("/v1/assent/stamp", json=_event())
-        assert res.status_code == 503
+        @contextlib.asynccontextmanager
+        async def failing_on_save():
+            async with real_session() as session:
+                def add(row):
+                    raise failure
+                session.add = add
+                yield session
+        monkeypatch.setattr(assent_api, "get_session", failing_on_save)
+        if isinstance(failure, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await assent_api._commit_event(assent_api.AssentEvent(**_event()), "203.0.113.1")
+        else:
+            assert (await http.post("/v1/assent/stamp", json=_event())).status_code == 503
         monkeypatch.setattr(assent_api, "get_session", real_session)
 
         res = await http.post("/v1/assent/stamp", json=_event())
