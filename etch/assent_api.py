@@ -23,7 +23,6 @@ so multiple workers multiply the effective cap.
 """
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -44,10 +43,6 @@ from .models import Namespace, RecordEntry, generate_record_id
 from .passkey import PasskeyError, verify_passkey
 
 logger = logging.getLogger(__name__)
-
-# Serialises stamps: check, append and save run as one step (see stamp_event). Per process, like the
-# rate limiter, which is why the server runs with one worker.
-_stamp_lock = asyncio.Lock()
 
 assent_router = APIRouter(tags=["Etch Assent"])
 
@@ -363,12 +358,12 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
 
     # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
     # event_index both pass the check, and a leaf whose save failed would stay in the chain.
-    async with _stamp_lock:
+    async with get_chain_manager().write_lock(ASSENT_NAMESPACE_ID):
         return await _commit_event(event, ip)
 
 
 async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
-    """Check ``event_index``, append the leaf and save its row. Run only under ``_stamp_lock``."""
+    """Check ``event_index``, append the leaf and save its row. Run only under the namespace's write lock."""
     # Read the document's existing events (at most MAX_EVENTS_PER_DOCUMENT) and
     # enforce three invariants in one pass:
     #   * no event after "finalized"     → a finished document stays finished
@@ -435,27 +430,25 @@ async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
     metadata = {"event": stored_event, "ip_hash": _hash_ip(ip)}
 
     try:
-        async with get_session() as session:
-            session.add(RecordEntry(
-                record_id=rec_id,
-                namespace_id=ASSENT_NAMESPACE_ID,
-                leaf_index=entry.leaf_index,
-                leaf_hash=entry.leaf_hash,
-                mmr_root=entry.mmr_root,
-                chain_depth=entry.leaf_index + 1,
-                payload_hash=entry.payload_hash,
-                record_type="assent.event",
-                external_id=event.document_id,
-                record_hash=event.document_hash,
-                metadata_json=json.dumps(metadata),
-                created_at_exact=entry.created_at,
-                payload_json=entry.payload_json,
-            ))
-    except BaseException as exc:  # a cancelled save must not leave its leaf behind either
-        chain.rollback(entry)
+        with chain.rollback_on_failure(entry):  # a cancelled save must not leave its leaf behind either
+            async with get_session() as session:
+                session.add(RecordEntry(
+                    record_id=rec_id,
+                    namespace_id=ASSENT_NAMESPACE_ID,
+                    leaf_index=entry.leaf_index,
+                    leaf_hash=entry.leaf_hash,
+                    mmr_root=entry.mmr_root,
+                    chain_depth=entry.leaf_index + 1,
+                    payload_hash=entry.payload_hash,
+                    record_type="assent.event",
+                    external_id=event.document_id,
+                    record_hash=event.document_hash,
+                    metadata_json=json.dumps(metadata),
+                    created_at_exact=entry.created_at,
+                    payload_json=entry.payload_json,
+                ))
+    except Exception as exc:
         logger.warning(f"[Etch] Assent persist failed, leaf {entry.leaf_index} taken back: {exc!r}")
-        if not isinstance(exc, Exception):
-            raise
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
     logger.info(

@@ -501,6 +501,35 @@ class TestDoohRouter:
             result = verify_bundle(b, m, trusted_root=b.etch_proof.mmr_root)
             assert result.ok, result.failed_steps
 
+    async def test_a_failed_save_returns_503_and_leaves_no_leaf(self, etch_app_with_key, monkeypatch):
+        import contextlib
+
+        from etch import dooh_api
+        app, api_key = etch_app_with_key
+        r, ps, vs, m = await self._build_bundle()
+        bundle = build_unsigned_bundle(r, ps, vs)
+        real_session = dooh_api.get_session
+
+        @contextlib.asynccontextmanager
+        async def failing_save():
+            async with real_session() as session:
+                yield session
+                raise RuntimeError("db down")
+
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            post = {"headers": {"Authorization": f"Bearer {api_key}"},
+                    "json": {"bundle": bundle.model_dump(exclude_none=True)}}
+            monkeypatch.setattr(dooh_api, "get_session", failing_save)
+            assert (await client.post("/v1/dooh/receipts", **post)).status_code == 503
+            monkeypatch.setattr(dooh_api, "get_session", real_session)
+            resp = await client.post("/v1/dooh/receipts", **post)
+        assert resp.status_code == 200, resp.text
+        returned = SignedBundle.model_validate(resp.json()["bundle"])
+        assert returned.etch_proof.leaf_index == 0
+        result = verify_bundle(returned, m, trusted_root=returned.etch_proof.mmr_root)
+        assert result.ok, result.failed_steps
+
     async def test_post_receipts_rejects_pre_anchored_bundle(self, etch_app_with_key):
         app, api_key = etch_app_with_key
         r, ps, vs, _m = await self._build_bundle()

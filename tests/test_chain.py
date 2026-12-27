@@ -49,6 +49,22 @@ class TestAuditChain:
         assert chain.generate_proof(1) is None
         assert chain.append("c", {"x": 3}).leaf_index == 1
 
+    @pytest.mark.parametrize("failure", [RuntimeError("db down"), KeyboardInterrupt()])
+    def test_rollback_on_failure_takes_back_the_leaf_and_reraises(self, failure):
+        chain = AuditChain()
+        first = chain.append("a", {"x": 1})
+        second = chain.append("b", {"x": 2})
+        with pytest.raises(type(failure)), chain.rollback_on_failure(second):
+            raise failure
+        assert (chain.leaf_count(), chain.current_root()) == (1, first.mmr_root)
+
+    def test_rollback_on_failure_keeps_a_saved_leaf(self):
+        chain = AuditChain()
+        entry = chain.append("a", {"x": 1})
+        with chain.rollback_on_failure(entry):
+            pass
+        assert (chain.leaf_count(), chain.current_root()) == (1, entry.mmr_root)
+
     def test_deterministic_payload_hash(self):
         chain = AuditChain()
         e1 = chain.append("test", {"a": 1, "b": 2})

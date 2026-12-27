@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   on a document that already has a `finalized` event.
 - **Assent stamps are committed one at a time.** Each event index of a document is accepted once; another stamp for
   the same index gets 409. A stamp whose row cannot be saved now leaves no leaf in the chain.
+- **Records and DOOH receipts: a failed save returns 503 and leaves no leaf.** `POST /v1/records` used to return a
+  receipt for a record it never stored; `POST /v1/dooh/receipts` kept the leaf after its 503. Both now append and save
+  under the namespace's write lock, shared with Assent, and take the leaf back if the save fails.
 - **Assent: a signing link opened after signing shows the signed copy.** It used to offer the finished document for
   signing again, add a `created` event and warn of tampering.
 - **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was

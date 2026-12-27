@@ -259,19 +259,6 @@ async def create_record(body: CreateRecordRequest, auth: AuthContext = Depends(r
     record_type = body.record.type if body.record else None
     external_id = body.record.id if body.record else None
 
-    # if_changed: one indexed lookup before the write. If the latest record for
-    # this external ID already commits the same hash, hand back its receipt and
-    # append nothing — the chain only grows when the content actually changed.
-    if body.if_changed and external_id:
-        latest = await _latest_record_for_external_id(auth.namespace_id, external_id, record_type)
-        if latest is not None and latest.record_hash == record_hash:
-            _bump(auth.namespace_id, "deduplicated")
-            logger.info(
-                f"[Etch] Record {latest.record_id} deduplicated "
-                f"(if_changed, {auth.namespace_id}/{external_id} unchanged)"
-            )
-            return _receipt_from_row(latest, deduplicated=True)
-
     # Build chain payload
     payload = {
         "record_hash": record_hash,
@@ -281,40 +268,53 @@ async def create_record(body: CreateRecordRequest, auth: AuthContext = Depends(r
         "registered_at": time.time(),
     }
 
-    # Append to namespace chain
-    manager = get_chain_manager()
-    chain = await manager.get_chain(auth.namespace_id)
-    entry = chain.append(
-        action_type="record_commit",
-        payload=payload,
-        specialist="etch",
-        agent_id=record_hash,
-    )
-
-    # Generate record ID and persist
     rec_id = generate_record_id()
     metadata_str = json.dumps(body.metadata) if body.metadata else None
 
-    try:
-        async with get_session() as session:
-            record = RecordEntry(
-                record_id=rec_id,
-                namespace_id=auth.namespace_id,
-                leaf_index=entry.leaf_index,
-                leaf_hash=entry.leaf_hash,
-                mmr_root=entry.mmr_root,
-                chain_depth=entry.leaf_index + 1,
-                payload_hash=entry.payload_hash,
-                record_type=record_type,
-                external_id=external_id,
-                record_hash=record_hash,
-                metadata_json=metadata_str,
-                created_at_exact=entry.created_at,
-                payload_json=entry.payload_json,
-            )
-            session.add(record)
-    except Exception as exc:
-        logger.warning(f"[Etch] Record persist failed: {exc}")
+    # Append and save under the namespace's write lock; a leaf whose row could not be saved is taken back.
+    manager = get_chain_manager()
+    async with manager.write_lock(auth.namespace_id):
+        # if_changed: one indexed lookup, under the lock so two identical writes can't both miss it. If the
+        # latest record for this external ID already commits the same hash, hand back its receipt and append
+        # nothing — the chain only grows when the content actually changed.
+        if body.if_changed and external_id:
+            latest = await _latest_record_for_external_id(auth.namespace_id, external_id, record_type)
+            if latest is not None and latest.record_hash == record_hash:
+                _bump(auth.namespace_id, "deduplicated")
+                logger.info(
+                    f"[Etch] Record {latest.record_id} deduplicated "
+                    f"(if_changed, {auth.namespace_id}/{external_id} unchanged)"
+                )
+                return _receipt_from_row(latest, deduplicated=True)
+
+        chain = await manager.get_chain(auth.namespace_id)
+        entry = chain.append(
+            action_type="record_commit",
+            payload=payload,
+            specialist="etch",
+            agent_id=record_hash,
+        )
+        try:
+            with chain.rollback_on_failure(entry):
+                async with get_session() as session:
+                    session.add(RecordEntry(
+                        record_id=rec_id,
+                        namespace_id=auth.namespace_id,
+                        leaf_index=entry.leaf_index,
+                        leaf_hash=entry.leaf_hash,
+                        mmr_root=entry.mmr_root,
+                        chain_depth=entry.leaf_index + 1,
+                        payload_hash=entry.payload_hash,
+                        record_type=record_type,
+                        external_id=external_id,
+                        record_hash=record_hash,
+                        metadata_json=metadata_str,
+                        created_at_exact=entry.created_at,
+                        payload_json=entry.payload_json,
+                    ))
+        except Exception as exc:
+            logger.warning(f"[Etch] Record persist failed, leaf {entry.leaf_index} taken back: {exc!r}")
+            raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
     _bump(auth.namespace_id, "appended")
     logger.info(f"[Etch] Record {rec_id} committed to {auth.namespace_id} chain_pos={entry.leaf_index}")

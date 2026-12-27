@@ -58,8 +58,6 @@ async def http():
     await ensure_assent_namespace()
     _limiter.reset()
     _followon_limiter.reset()
-    from etch import assent_api
-    assent_api._stamp_lock = asyncio.Lock()  # an asyncio lock belongs to one event loop; each test has its own
 
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")

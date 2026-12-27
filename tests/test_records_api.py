@@ -4,6 +4,8 @@ Runs against the real ASGI app with in-memory SQLite, using the v2 SDK.
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import json
 
@@ -14,6 +16,7 @@ from etch.sdk import (
     ChainState,
     EtchClient,
     EtchNotFoundError,
+    EtchServerError,
     EtchValidationError,
     InclusionProof,
     RecordReceipt,
@@ -140,6 +143,33 @@ class TestCreateRecord:
         r2 = await client.records.create(data={"b": 2})
         assert r2.chain_position == r1.chain_position + 1
         assert r2.chain_depth == r1.chain_depth + 1
+
+    async def test_a_failed_save_returns_503_and_leaves_no_leaf(self, client: EtchClient, monkeypatch):
+        """A save that fails, even slowly while another record is written, gives no receipt and no leaf."""
+        from etch import records_api
+        first = await client.records.create(data={"a": 1})
+        bad_hash = _hash_data({"bad": True})
+        real_session = records_api.get_session
+
+        @contextlib.asynccontextmanager
+        async def slow_failing_save():
+            async with real_session() as session:
+                yield session
+                if any(row.record_hash == bad_hash for row in session.new):
+                    await asyncio.sleep(0.05)  # the other request runs meanwhile
+                    raise RuntimeError("db down")
+        monkeypatch.setattr(records_api, "get_session", slow_failing_save)
+
+        bad, good = await asyncio.gather(
+            client.records.create(data={"bad": True}),
+            client.records.create(data={"good": True}),
+            return_exceptions=True,
+        )
+        assert isinstance(bad, EtchServerError) and bad.status_code == 503
+        assert good.chain_position == first.chain_position + 1
+        proof = await client.records.proof(good.id)
+        assert proof.prev_root == first.mmr_root
+        assert proof.verify(record_hash=good.record_hash)
 
     async def test_mmr_root_changes(self, client: EtchClient):
         r1 = await client.records.create(data={"a": 1})

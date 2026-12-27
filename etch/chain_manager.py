@@ -13,6 +13,7 @@ a chain that silently restarts at leaf 0 forks from everything already stored.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import threading
 
@@ -38,7 +39,17 @@ class ChainManager:
 
     def __init__(self) -> None:
         self._chains: dict[str, AuditChain] = {}
+        self._write_locks: dict[str, asyncio.Lock] = {}
         self._lock = threading.Lock()
+
+    def write_lock(self, namespace_id: str) -> asyncio.Lock:
+        """The lock to hold from appending a leaf to saving its row, one per namespace.
+
+        Without it another request can append while a save is in flight; if that save then fails, its
+        leaf is no longer the last and can't be taken back. Per process, which is why the server runs
+        one worker."""
+        with self._lock:
+            return self._write_locks.setdefault(namespace_id, asyncio.Lock())
 
     async def get_chain(self, namespace_id: str) -> AuditChain:
         """
