@@ -203,6 +203,17 @@ class AuditChain:
 
         return entry
 
+    def rollback(self, entry: ChainEntry) -> None:
+        """Take back ``entry``, the last leaf, when its row could not be saved.
+
+        A leaf with no stored row still moves the root, so the next stored leaf would chain from a root
+        nothing on disk holds. Only the last leaf can go: anything after it already commits to it."""
+        with self._lock:
+            if not self._entries or self._entries[-1][0] is not entry:
+                raise RuntimeError(f"rollback of leaf {entry.leaf_index}, which is not the last leaf")
+            _, self._current_root = self._entries.pop()
+            self._leaf_count -= 1
+
     def current_root(self) -> str:
         """Return the current MMR root (read-only)."""
         with self._lock:

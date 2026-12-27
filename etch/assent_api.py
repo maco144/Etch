@@ -23,6 +23,7 @@ so multiple workers multiply the effective cap.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -43,6 +44,10 @@ from .models import Namespace, RecordEntry, generate_record_id
 from .passkey import PasskeyError, verify_passkey
 
 logger = logging.getLogger(__name__)
+
+# Serialises stamps: check, append and save run as one step (see stamp_event). Per process, like the
+# rate limiter, which is why the server runs with one worker.
+_stamp_lock = asyncio.Lock()
 
 assent_router = APIRouter(tags=["Etch Assent"])
 
@@ -356,6 +361,14 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
 
+    # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
+    # event_index both pass the check, and a leaf whose save failed would stay in the chain.
+    async with _stamp_lock:
+        return await _commit_event(event, ip)
+
+
+async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
+    """Check ``event_index``, append the leaf and save its row. Run only under ``_stamp_lock``."""
     # Count existing events for this document and enforce two invariants in
     # one pass:
     #   * event_index == existing_count  → monotonic, no document_id squatting
@@ -434,7 +447,8 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
                 payload_json=entry.payload_json,
             ))
     except Exception as exc:
-        logger.warning(f"[Etch] Assent persist failed: {exc}")
+        chain.rollback(entry)
+        logger.warning(f"[Etch] Assent persist failed, leaf {entry.leaf_index} taken back: {exc}")
         raise HTTPException(status_code=503, detail="Database unavailable")
 
     logger.info(
