@@ -23,6 +23,7 @@ so multiple workers multiply the effective cap.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -34,7 +35,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_payload_binding
 from .chain_manager import get_chain_manager
@@ -43,6 +44,10 @@ from .models import Namespace, RecordEntry, generate_record_id
 from .passkey import PasskeyError, verify_passkey
 
 logger = logging.getLogger(__name__)
+
+# Serialises stamps: check, append and save run as one step (see stamp_event). Per process, like the
+# rate limiter, which is why the server runs with one worker.
+_stamp_lock = asyncio.Lock()
 
 assent_router = APIRouter(tags=["Etch Assent"])
 
@@ -356,22 +361,35 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
 
-    # Count existing events for this document and enforce two invariants in
-    # one pass:
+    # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
+    # event_index both pass the check, and a leaf whose save failed would stay in the chain.
+    async with _stamp_lock:
+        return await _commit_event(event, ip)
+
+
+async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
+    """Check ``event_index``, append the leaf and save its row. Run only under ``_stamp_lock``."""
+    # Read the document's existing events (at most MAX_EVENTS_PER_DOCUMENT) and
+    # enforce three invariants in one pass:
+    #   * no event after "finalized"     → a finished document stays finished
     #   * event_index == existing_count  → monotonic, no document_id squatting
     #   * existing_count < MAX_EVENTS    → blast-radius ceiling
     try:
         async with get_session() as session:
             existing = await session.execute(
-                select(func.count())
-                .select_from(RecordEntry)
-                .where(
+                select(RecordEntry.metadata_json).where(
                     RecordEntry.namespace_id == ASSENT_NAMESPACE_ID,
                     RecordEntry.external_id == event.document_id,
                 )
             )
-            existing_count = existing.scalar() or 0
+            existing_events = [_stored_event(row) for row in existing.all()]
+        existing_count = len(existing_events)
 
+        if any(e.get("event_type") == "finalized" for e in existing_events):
+            raise HTTPException(
+                status_code=409,
+                detail=f"document {event.document_id} is finalized and accepts no further events",
+            )
         if existing_count >= MAX_EVENTS_PER_DOCUMENT:
             raise HTTPException(
                 status_code=409,
@@ -433,9 +451,12 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
                 created_at_exact=entry.created_at,
                 payload_json=entry.payload_json,
             ))
-    except Exception as exc:
-        logger.warning(f"[Etch] Assent persist failed: {exc}")
-        raise HTTPException(status_code=503, detail="Database unavailable")
+    except BaseException as exc:  # a cancelled save must not leave its leaf behind either
+        chain.rollback(entry)
+        logger.warning(f"[Etch] Assent persist failed, leaf {entry.leaf_index} taken back: {exc!r}")
+        if not isinstance(exc, Exception):
+            raise
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
     logger.info(
         f"[Etch] Assent event {event.event_type} for {event.document_id} "

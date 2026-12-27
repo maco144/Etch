@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`/health` now checks the database and the document folder**, and answers 503 when either fails. It used to answer
   "ok" without looking. assent.to/health now reaches the API instead of the app page.
+- **Assent: a finalized document now accepts no further events.** `POST /v1/assent/stamp` answers 409 for any event
+  on a document that already has a `finalized` event.
+- **Assent stamps are committed one at a time.** Each event index of a document is accepted once; another stamp for
+  the same index gets 409. A stamp whose row cannot be saved now leaves no leaf in the chain.
+- **Assent: a signing link opened after signing shows the signed copy.** It used to offer the finished document for
+  signing again, add a `created` event and warn of tampering.
 - **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was
   tapped, and that tap added a second one. Every page now shows its fields, and a request to a registered approver
   never gets a second box.
