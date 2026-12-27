@@ -38,6 +38,11 @@ etch.locker {
         file_server
     }
 
+    # Signing links sent before 2026-12-27 lack /assent. The browser keeps the #key part.
+    handle /sign/* {
+        redir * /assent{uri} 302
+    }
+
     handle /verify/* {
         root * /opt/etch/site
         try_files {path} /assent/index.html
