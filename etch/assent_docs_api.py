@@ -24,6 +24,7 @@ import hashlib
 import logging
 import os
 import secrets
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -99,6 +100,14 @@ def _token_path(doc_id: str) -> Path:
 
 def _ensure_dir() -> None:
     DOC_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def check_store() -> None:
+    """Prove the store can take an upload: create, write and remove a scratch file. Raises OSError if not."""
+    _ensure_dir()
+    with tempfile.NamedTemporaryFile(dir=DOC_DIR, prefix=".health-", suffix=".partial") as probe:
+        probe.write(b"ok")
+        probe.flush()
 
 
 def _read(doc_id: str) -> bytes:

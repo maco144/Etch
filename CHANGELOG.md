@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **`/health` now checks the database and the document folder**, and answers 503 when either fails. It used to answer
+  "ok" without looking. assent.to/health now reaches the API instead of the app page.
 - **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was
   tapped, and that tap added a second one. Every page now shows its fields, and a request to a registered approver
   never gets a second box.

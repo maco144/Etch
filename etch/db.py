@@ -40,6 +40,13 @@ async def get_session():
             raise
 
 
+async def ping() -> None:
+    """Round-trip to the database; raises if it is unreachable."""
+    from sqlalchemy import text
+    async with _engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
 # Columns added after tables already existed in deployed databases. create_all never alters an existing
 # table, so each one is added here if missing. Nullable only: old rows stay valid without a rewrite.
 _ADDED_COLUMNS = (
