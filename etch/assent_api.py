@@ -430,7 +430,7 @@ async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
     metadata = {"event": stored_event, "ip_hash": _hash_ip(ip)}
 
     try:
-        with chain.rollback_on_failure(entry):  # a cancelled save must not leave its leaf behind either
+        with manager.rollback_on_failure(ASSENT_NAMESPACE_ID, chain, entry):  # a cancelled save must not leave its leaf behind either
             async with get_session() as session:
                 session.add(RecordEntry(
                     record_id=rec_id,
