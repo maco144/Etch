@@ -149,6 +149,7 @@ async def create_receipt(
     manager = get_chain_manager()
     async with manager.write_lock(auth.namespace_id):
         chain = await manager.get_chain(auth.namespace_id)
+        prev_root = chain.current_root()  # for the EtchProof handed back
         entry = chain.append(
             action_type="record_commit",
             payload=chain_payload,
@@ -157,19 +158,7 @@ async def create_receipt(
         )
         try:
             with chain.rollback_on_failure(entry):
-                # Find prev_root so we can return a complete EtchProof to the caller.
-                prev_root = "0" * 64
                 async with get_session() as session:
-                    if entry.leaf_index > 0:
-                        prev = await session.execute(
-                            select(RecordEntry).where(
-                                RecordEntry.namespace_id == auth.namespace_id,
-                                RecordEntry.leaf_index == entry.leaf_index - 1,
-                            )
-                        )
-                        prev_row = prev.scalar_one_or_none()
-                        if prev_row:
-                            prev_root = prev_row.mmr_root
                     session.add(RecordEntry(
                         record_id=rec_id,
                         namespace_id=auth.namespace_id,
