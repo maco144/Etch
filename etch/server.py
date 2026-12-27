@@ -17,12 +17,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
-from sqlalchemy.exc import SQLAlchemyError
 
 from . import __version__
 from .api import router as proof_router
 from .assent_api import assent_router, ensure_assent_namespace
-from .assent_docs_api import assent_docs_router, check_store
+from .assent_docs_api import assent_docs_router, check_store_async
 from .c2pa import c2pa_router
 from .chain_manager import restore_global_chain
 from .db import create_tables, ping
@@ -90,7 +89,7 @@ async def _check(name: str, probe) -> bool:
     try:
         await asyncio.wait_for(probe(), HEALTH_TIMEOUT_SECONDS)
         return True
-    except (OSError, SQLAlchemyError, TimeoutError) as exc:
+    except Exception as exc:  # noqa: BLE001 — any failure must read as 503, never a 500
         logger.warning(f"[Etch] health check {name} failed: {exc!r}")
         return False
 
@@ -98,11 +97,9 @@ async def _check(name: str, probe) -> bool:
 @app.get("/health")
 async def health():
     """Ready to serve: the database answers and the document store takes writes. 503 otherwise."""
-    results = await asyncio.gather(
-        _check("database", ping),
-        _check("documents", lambda: asyncio.to_thread(check_store)),
-    )
-    checks = {name: "ok" if ok else "fail" for name, ok in zip(("database", "documents"), results)}
+    probes = {"database": ping, "documents": check_store_async}
+    results = await asyncio.gather(*(_check(name, probe) for name, probe in probes.items()))
+    checks = {name: "ok" if ok else "fail" for name, ok in zip(probes, results)}
     healthy = all(results)
     body = {"status": "ok" if healthy else "unavailable", "service": "etch", "version": __version__, "checks": checks}
     return JSONResponse(body, status_code=200 if healthy else 503)

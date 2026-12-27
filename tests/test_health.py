@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib
+import re
 
 import httpx
 import pytest
@@ -19,6 +20,7 @@ async def http(tmp_path, monkeypatch):
 
     engine = create_async_engine("sqlite+aiosqlite://", echo=False)
     monkeypatch.setattr(db_module, "_engine", engine)
+    docs_mod.DOC_DIR.mkdir()  # deployments provide the folder; /health never creates it
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server_mod.app), base_url="http://t") as c:
         yield c, docs_mod, db_module
     await engine.dispose()
@@ -58,6 +60,27 @@ async def test_document_folder_unusable(http, monkeypatch, tmp_path):
     assert r.json()["checks"] == {"database": "ok", "documents": "fail"}
 
 
+async def test_missing_document_folder_is_not_created(http, monkeypatch, tmp_path):
+    client, docs_mod, _ = http
+    missing = tmp_path / "unmounted"
+    monkeypatch.setattr(docs_mod, "DOC_DIR", missing)
+    r = await client.get("/health")
+    assert r.status_code == 503
+    assert r.json()["checks"]["documents"] == "fail"
+    assert not missing.exists()
+
+
+async def test_stuck_document_probe_does_not_stack(http):
+    client, docs_mod, _ = http
+    docs_mod._store_check_running.acquire()  # as if an earlier probe hung on the disk
+    try:
+        r = await client.get("/health")
+    finally:
+        docs_mod._store_check_running.release()
+    assert r.status_code == 503
+    assert r.json()["checks"]["documents"] == "fail"
+
+
 async def test_database_hang_times_out(http, monkeypatch):
     client, _, _ = http
     import asyncio
@@ -78,4 +101,4 @@ def test_assent_domain_routes_health_to_api():
     from pathlib import Path
     caddy = (Path(__file__).parent.parent / "deploy" / "Caddyfile.assent").read_text()
     assent_block = caddy.split("\nassent.to {", 1)[1]
-    assert "handle /health {\n        reverse_proxy etch:8100" in assent_block
+    assert re.search(r"handle\s+/health\s*\{\s*reverse_proxy\s+etch:8100", assent_block)

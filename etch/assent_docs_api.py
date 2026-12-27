@@ -20,11 +20,13 @@ surface doesn't change.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
 import secrets
 import tempfile
+import threading
 from pathlib import Path
 
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -102,12 +104,29 @@ def _ensure_dir() -> None:
     DOC_DIR.mkdir(parents=True, exist_ok=True)
 
 
+_store_check_running = threading.Lock()
+
+
 def check_store() -> None:
-    """Prove the store can take an upload: create, write and remove a scratch file. Raises OSError if not."""
-    _ensure_dir()
-    with tempfile.NamedTemporaryFile(dir=DOC_DIR, prefix=".health-", suffix=".partial") as probe:
-        probe.write(b"ok")
-        probe.flush()
+    """Prove the store can take an upload: write and remove a scratch file. Raises OSError if not.
+
+    Never creates DOC_DIR, so a missing volume fails instead of being replaced by an empty folder.
+    A probe stuck on a hung disk keeps the lock, so later calls fail at once instead of piling up threads.
+    """
+    if not _store_check_running.acquire(blocking=False):
+        raise OSError("previous document store check has not finished")
+    try:
+        if not DOC_DIR.is_dir():
+            raise FileNotFoundError(f"{DOC_DIR} is not a directory")
+        with tempfile.NamedTemporaryFile(dir=DOC_DIR, prefix=".health-", suffix=".probe") as probe:
+            probe.write(b"ok")
+            probe.flush()
+    finally:
+        _store_check_running.release()
+
+
+async def check_store_async() -> None:
+    await asyncio.to_thread(check_store)
 
 
 def _read(doc_id: str) -> bytes:
