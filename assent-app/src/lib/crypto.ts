@@ -11,6 +11,7 @@
 // the ciphertext, so the ciphertext blob is self-contained: [IV (12) || CT].
 
 import { toArrayBuffer } from "./hash";
+import { pathFor } from "./routing";
 
 const ALGO = "AES-GCM";
 const KEY_LENGTH = 256;
@@ -127,5 +128,6 @@ export function buildSignLink(
   // base64url uses [A-Za-z0-9_-], all of which pass through encodeURIComponent
   // unchanged, so URLSearchParams leaves these values alone.
   const frag = new URLSearchParams({ key: exportedKey, wt: writeToken }).toString();
-  return `${window.location.origin}/sign/${encodeURIComponent(documentId)}#${frag}`;
+  // pathFor keeps the host's prefix: etch.locker only serves the app under /assent/*.
+  return `${window.location.origin}${pathFor("sign")}/${encodeURIComponent(documentId)}#${frag}`;
 }
