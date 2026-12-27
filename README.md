@@ -165,7 +165,7 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `POST` | `/v1/assent/stamp` | Commit an assent event (20/hr per IP) |
+| `POST` | `/v1/assent/stamp` | Commit an assent event (per IP per hour: 30 new documents, 600 other events) |
 | `GET` | `/v1/assent/chain/{document_id}` | Event chain + integrity check |
 | `GET` | `/v1/assent/records/{record_id}` | Single receipt |
 | `GET` | `/v1/assent/records/{record_id}/proof` | Public inclusion proof |
