@@ -184,6 +184,9 @@ def _check_token(doc_id: str, presented: str | None) -> None:
 # Request body helpers
 # ---------------------------------------------------------------------------
 
+_TOO_LARGE = f"document exceeds {MAX_DOCUMENT_BYTES} bytes"
+
+
 async def _read_body(request: Request) -> bytes:
     """Read the raw request body, enforcing the size cap while it streams in.
 
@@ -191,18 +194,19 @@ async def _read_body(request: Request) -> bytes:
     read; otherwise the body is read chunk by chunk and refused as soon as it
     passes the cap, so an oversize body is never held in memory whole.
     """
-    too_large = HTTPException(status_code=413, detail=f"document exceeds {MAX_DOCUMENT_BYTES} bytes")
     declared = request.headers.get("content-length", "")
-    if declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES:
-        raise too_large
-    body = bytearray()
+    if declared.isascii() and declared.isdigit() and int(declared) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=413, detail=_TOO_LARGE)
+    chunks: list[bytes] = []
+    size = 0
     async for chunk in request.stream():
-        body += chunk
-        if len(body) > MAX_DOCUMENT_BYTES:
-            raise too_large
-    if not body:
+        size += len(chunk)
+        if size > MAX_DOCUMENT_BYTES:
+            raise HTTPException(status_code=413, detail=_TOO_LARGE)
+        chunks.append(chunk)
+    if size == 0:
         raise HTTPException(status_code=422, detail="empty body")
-    return bytes(body)
+    return b"".join(chunks)
 
 
 # ---------------------------------------------------------------------------
