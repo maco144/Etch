@@ -25,6 +25,7 @@ import {
   readWriteTokenFromFragment,
 } from "../lib/crypto";
 import { parseApproverHint, type ApproverHint } from "../lib/enroll";
+import { finishedDocument, type FinishedDocument } from "../lib/finished";
 import { takePending } from "../lib/handoff";
 import { newDocumentId, sha256, toArrayBuffer } from "../lib/hash";
 import { pathFor, verifyPath } from "../lib/routing";
@@ -115,6 +116,8 @@ export default function Sign() {
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
   const [finalReceipt, setFinalReceipt] = useState<AssentReceipt | null>(null);
   const [finalPdfUrl, setFinalPdfUrl] = useState<string | null>(null);
+  // Set when the link was opened after the document was finished: there is nothing left to sign or record.
+  const [reopened, setReopened] = useState<FinishedDocument | null>(null);
 
   // --- 1. Load the PDF -- two sources --------------------------------------
   //   a) self-sign: handoff from Home via sessionStorage token (?p=...)
@@ -201,6 +204,21 @@ export default function Sign() {
           try {
             const chain = await fetchDocumentChain(documentId);
             if (cancelled) return;
+            const finished = finishedDocument(chain.events, hash);
+            if (finished) {
+              if (finished.copy === "signed") {
+                setFinalPdfUrl(URL.createObjectURL(new Blob([toArrayBuffer(bytes)], { type: "application/pdf" })));
+              } else if (finished.copy === "unknown") {
+                setTamperWarning(
+                  "This document is finished, but the PDF behind this link is neither the one that was sent " +
+                    "nor the signed one on the Etch chain. Do not rely on it.",
+                );
+              }
+              setFinalReceipt(finished.finalized);
+              setReopened(finished);
+              setStage({ step: "finalized", signer: finished.signer });
+              return;
+            }
             const uploaded = chain.events.find((e) => e.event_type === "uploaded");
             if (uploaded && uploaded.document_hash !== hash) {
               setTamperWarning(
@@ -796,6 +814,7 @@ export default function Sign() {
   // filled-in text value even if a signature box overlaps it. Flatten renders them in the same
   // under/over order in the final PDF.
   const renderOverlays = (page: RenderedPage) => {
+    if (reopened) return null; // the PDF is finished: fields found in it are not there to fill in
     const editable = stage.step === "placing";
     const size = {
       pageWidthPx: page.widthPx,
@@ -1155,8 +1174,12 @@ export default function Sign() {
               <span className="font-mono text-xs">{finalReceipt.id}</span>
             </div>
             <div className="text-xs text-text-dim">
-              Your signed PDF downloaded automatically. Share the verify link
-              with anyone who needs to check it:
+              {!reopened && "Your signed PDF downloaded automatically. "}
+              {reopened?.copy === "signed" && "This document is already signed. You are looking at the signed copy. "}
+              {reopened?.copy === "original" &&
+                "This document is already signed, but the signed copy was not returned to this link. " +
+                  "You are looking at the original. The person who signed it has the signed PDF. "}
+              Share the verify link with anyone who needs to check it:
             </div>
             <div className="font-mono text-xs break-all bg-elevated p-2 rounded">
               {window.location.origin}{verifyPath(finalReceipt.id)}
@@ -1168,7 +1191,7 @@ export default function Sign() {
                   download={suggestedDownloadName(filename, finalReceipt.id)}
                   className="btn-secondary justify-center"
                 >
-                  Re-download signed PDF
+                  {reopened ? "Download signed PDF" : "Re-download signed PDF"}
                 </a>
               )}
               <button
