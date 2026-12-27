@@ -133,15 +133,6 @@ async def create_receipt(
         "namespace": auth.namespace_id,
         "registered_at": time.time(),
     }
-    manager = get_chain_manager()
-    chain = await manager.get_chain(auth.namespace_id)
-    entry = chain.append(
-        action_type="record_commit",
-        payload=chain_payload,
-        specialist="etch-dooh",
-        agent_id=bundle_hash,
-    )
-
     rec_id = generate_record_id()
     bundle_dict = bundle_to_dict(body.bundle)
     metadata = {
@@ -154,41 +145,49 @@ async def create_receipt(
         "played_at_unix": _parse_iso_to_unix(body.bundle.receipt.played_at),
     }
 
-    # Find prev_root so we can return a complete EtchProof to the caller.
-    prev_root = "0" * 64
-    if entry.leaf_index > 0:
-        async with get_session() as session:
-            prev = await session.execute(
-                select(RecordEntry).where(
-                    RecordEntry.namespace_id == auth.namespace_id,
-                    RecordEntry.leaf_index == entry.leaf_index - 1,
-                )
-            )
-            prev_row = prev.scalar_one_or_none()
-            if prev_row:
-                prev_root = prev_row.mmr_root
-
-    try:
-        async with get_session() as session:
-            record = RecordEntry(
-                record_id=rec_id,
-                namespace_id=auth.namespace_id,
-                leaf_index=entry.leaf_index,
-                leaf_hash=entry.leaf_hash,
-                mmr_root=entry.mmr_root,
-                chain_depth=entry.leaf_index + 1,
-                payload_hash=entry.payload_hash,
-                record_type=DOOH_RECORD_TYPE,
-                external_id=body.bundle.receipt.campaign_id,
-                record_hash=bundle_hash,
-                metadata_json=json.dumps(metadata),
-                created_at_exact=entry.created_at,
-                payload_json=entry.payload_json,
-            )
-            session.add(record)
-    except Exception as exc:
-        logger.warning(f"[Etch DOOH] persist failed: {exc}")
-        raise HTTPException(status_code=503, detail="Persist failed")
+    # Append and save under the namespace's write lock; a leaf whose row could not be saved is taken back.
+    manager = get_chain_manager()
+    async with manager.write_lock(auth.namespace_id):
+        chain = await manager.get_chain(auth.namespace_id)
+        entry = chain.append(
+            action_type="record_commit",
+            payload=chain_payload,
+            specialist="etch-dooh",
+            agent_id=bundle_hash,
+        )
+        try:
+            with chain.rollback_on_failure(entry):
+                # Find prev_root so we can return a complete EtchProof to the caller.
+                prev_root = "0" * 64
+                async with get_session() as session:
+                    if entry.leaf_index > 0:
+                        prev = await session.execute(
+                            select(RecordEntry).where(
+                                RecordEntry.namespace_id == auth.namespace_id,
+                                RecordEntry.leaf_index == entry.leaf_index - 1,
+                            )
+                        )
+                        prev_row = prev.scalar_one_or_none()
+                        if prev_row:
+                            prev_root = prev_row.mmr_root
+                    session.add(RecordEntry(
+                        record_id=rec_id,
+                        namespace_id=auth.namespace_id,
+                        leaf_index=entry.leaf_index,
+                        leaf_hash=entry.leaf_hash,
+                        mmr_root=entry.mmr_root,
+                        chain_depth=entry.leaf_index + 1,
+                        payload_hash=entry.payload_hash,
+                        record_type=DOOH_RECORD_TYPE,
+                        external_id=body.bundle.receipt.campaign_id,
+                        record_hash=bundle_hash,
+                        metadata_json=json.dumps(metadata),
+                        created_at_exact=entry.created_at,
+                        payload_json=entry.payload_json,
+                    ))
+        except Exception as exc:
+            logger.warning(f"[Etch DOOH] persist failed, leaf {entry.leaf_index} taken back: {exc!r}")
+            raise HTTPException(status_code=503, detail="Persist failed") from exc
 
     proof = EtchProof(
         namespace=auth.namespace_id,

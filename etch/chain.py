@@ -18,6 +18,8 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
@@ -213,6 +215,18 @@ class AuditChain:
                 raise RuntimeError(f"rollback of leaf {entry.leaf_index}, which is not the last leaf")
             _, self._current_root = self._entries.pop()
             self._leaf_count -= 1
+
+    @contextmanager
+    def rollback_on_failure(self, entry: ChainEntry) -> Iterator[None]:
+        """Take ``entry`` back if the block saving its row raises, cancellation included, then re-raise.
+
+        Hold the namespace's ``ChainManager.write_lock`` from append to save, so ``entry`` is still the
+        last leaf when it has to go."""
+        try:
+            yield
+        except BaseException:
+            self.rollback(entry)
+            raise
 
     def current_root(self) -> str:
         """Return the current MMR root (read-only)."""
