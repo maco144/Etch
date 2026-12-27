@@ -26,7 +26,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
 import time
 from collections import deque
 from threading import Lock
@@ -80,12 +79,6 @@ MAX_EVENTS_PER_DOCUMENT = 32
 # manifest attached inside that PDF, so the chain binds the scan details without
 # revealing them. Like "uploaded", it is only valid as the first event.
 VALID_EVENT_TYPES = {"uploaded", "created", "scanned", "field_added", "signed", "countersigned", "finalized"}
-
-# Salt for the per-IP bookkeeping hash. Kept in an env var so it can be rotated
-# in prod without a code change (rotation invalidates old hashes, which is the
-# whole point — we never want to be able to link present and past activity).
-_IP_SALT = os.environ.get("ETCH_ASSENT_IP_SALT", "etch-assent")
-
 
 # ---------------------------------------------------------------------------
 # IP rate limiter (in-memory, sliding window)
@@ -148,6 +141,32 @@ async def ensure_assent_namespace() -> None:
                 logger.info(f"[Etch] Bootstrapped namespace {ASSENT_NAMESPACE_ID}")
     except Exception as exc:
         logger.warning(f"[Etch] Assent namespace bootstrap failed: {exc}")
+
+
+async def clear_stored_ip_hashes() -> int:
+    """Remove the ``ip_hash`` that older events stored beside the event. Returns the number of rows changed.
+
+    The chain is untouched: the leaf commits to ``metadata["event"]`` (via ``event_sha256``), never to
+    ``ip_hash``, and the event is written back as it was. Idempotent; runs at startup."""
+    try:
+        async with get_session() as session:
+            rows = (await session.execute(select(RecordEntry).where(
+                RecordEntry.namespace_id == ASSENT_NAMESPACE_ID,
+                RecordEntry.metadata_json.contains('"ip_hash"'),
+            ))).scalars().all()
+            changed = 0
+            for row in rows:
+                meta = json.loads(row.metadata_json)
+                if isinstance(meta, dict) and "ip_hash" in meta:
+                    del meta["ip_hash"]
+                    row.metadata_json = json.dumps(meta)
+                    changed += 1
+    except Exception as exc:
+        logger.warning(f"[Etch] Clearing stored ip_hash failed, will retry at next start: {exc!r}")
+        return 0
+    if changed:
+        logger.info(f"[Etch] Cleared ip_hash from {changed} stored Assent events")
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -359,10 +378,10 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
     # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
     # event_index both pass the check, and a leaf whose save failed would stay in the chain.
     async with get_chain_manager().write_lock(ASSENT_NAMESPACE_ID):
-        return await _commit_event(event, ip)
+        return await _commit_event(event)
 
 
-async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
+async def _commit_event(event: AssentEvent) -> AssentReceipt:
     """Check ``event_index``, append the leaf and save its row. Run only under the namespace's write lock."""
     # Read the document's existing events (at most MAX_EVENTS_PER_DOCUMENT) and
     # enforce three invariants in one pass:
@@ -427,7 +446,7 @@ async def _commit_event(event: AssentEvent, ip: str) -> AssentReceipt:
     )
 
     rec_id = generate_record_id()
-    metadata = {"event": stored_event, "ip_hash": _hash_ip(ip)}
+    metadata = {"event": stored_event}  # nothing about the sender: the chain never deletes a row
 
     try:
         with chain.rollback_on_failure(entry):  # a cancelled save must not leave its leaf behind either
@@ -664,16 +683,11 @@ async def verify_by_hash(
 # Internals
 # ---------------------------------------------------------------------------
 
-def _hash_ip(ip: str) -> str:
-    """Store a salted hash instead of the raw IP (GDPR-lite). Salt is
-    configurable via ``ETCH_ASSENT_IP_SALT`` so ops can rotate in prod."""
-    return hashlib.sha256(f"{_IP_SALT}:{ip}".encode()).hexdigest()[:16]
-
-
 __all__ = [
     "ASSENT_NAMESPACE_ID",
     "ASSENT_NAMESPACE_NAME",
     "_limiter",
     "assent_router",
+    "clear_stored_ip_hashes",
     "ensure_assent_namespace",
 ]

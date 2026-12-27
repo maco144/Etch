@@ -144,7 +144,7 @@ class TestStamp:
         monkeypatch.setattr(assent_api, "get_session", failing_on_save)
         if isinstance(failure, asyncio.CancelledError):
             with pytest.raises(asyncio.CancelledError):
-                await assent_api._commit_event(assent_api.AssentEvent(**_event()), "203.0.113.1")
+                await assent_api._commit_event(assent_api.AssentEvent(**_event()))
         else:
             assert (await http.post("/v1/assent/stamp", json=_event())).status_code == 503
         monkeypatch.setattr(assent_api, "get_session", real_session)
@@ -408,7 +408,7 @@ class TestStamp:
 
         for event_type in ("signed", "finalized"):
             res = await http.post("/v1/assent/stamp", json=_event(
-                event_type=event_type, event_index=2, parent_hash=_sha("pdf-v1"), document_hash=_sha("pdf-v2"),
+                event_type=event_type, event_index=2, parent_hash=_sha("pdf-v0"), document_hash=_sha("pdf-v1"),
             ))
             assert res.status_code == 409, event_type
             assert "finalized" in res.json()["detail"]
@@ -578,6 +578,55 @@ class TestPublicProof:
     async def test_unknown_record_proof_404(self, http: httpx.AsyncClient):
         res = await http.get("/v1/assent/records/rec_nope/proof")
         assert res.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Nothing derived from the client IP is stored
+# ---------------------------------------------------------------------------
+
+class TestNoClientIpStored:
+    async def _row(self, record_id: str):
+        from sqlalchemy import select
+
+        from etch.db import get_session
+        from etch.models import RecordEntry
+        async with get_session() as session:
+            return (await session.execute(select(RecordEntry).where(RecordEntry.record_id == record_id))).scalar_one()
+
+    async def test_a_new_event_stores_only_the_event(self, http: httpx.AsyncClient):
+        rec = (await http.post("/v1/assent/stamp", json=_event())).json()
+        assert set(json.loads((await self._row(rec["id"])).metadata_json)) == {"event"}
+
+    async def test_startup_clears_old_ip_hashes_and_leaves_the_chain_alone(self, http: httpx.AsyncClient):
+        from sqlalchemy import update
+
+        from etch.assent_api import clear_stored_ip_hashes
+        from etch.db import get_session
+        from etch.models import RecordEntry
+        r0 = (await http.post("/v1/assent/stamp", json=_event(client_metadata={"ua": "UA"}))).json()
+        r1 = (await http.post("/v1/assent/stamp", json=_event(
+            event_type="signed", event_index=1, parent_hash=_sha("pdf-v0"), document_hash=_sha("pdf-v1"),
+            signer={"method": "drawn", "name": "Dana"}))).json()
+        before = {}
+        async with get_session() as session:  # rows as written before this change
+            for rec in (r0, r1):
+                row = await self._row(rec["id"])
+                meta = json.loads(row.metadata_json)
+                old = json.dumps({"event": meta["event"], "ip_hash": "0123456789abcdef"})
+                await session.execute(update(RecordEntry).where(RecordEntry.record_id == rec["id"])
+                                      .values(metadata_json=old))
+                before[rec["id"]] = meta["event"]
+        proofs = {rid: (await http.get(f"/v1/assent/records/{rid}/proof")).json() for rid in before}
+        assert (await http.get("/v1/assent/chain/doc_abc123")).json()["chain_intact"] is True
+
+        assert await clear_stored_ip_hashes() == 2
+        assert await clear_stored_ip_hashes() == 0
+
+        for rid, event in before.items():
+            meta = json.loads((await self._row(rid)).metadata_json)
+            assert meta == {"event": event}
+            assert (await http.get(f"/v1/assent/records/{rid}/proof")).json() == proofs[rid]
+        assert (await http.get("/v1/assent/chain/doc_abc123")).json()["chain_intact"] is True
 
 
 # ---------------------------------------------------------------------------

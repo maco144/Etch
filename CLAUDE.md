@@ -59,7 +59,6 @@ ruff check etch/ tests/
 - `ETCH_DATABASE_URL` or `DATABASE_URL` — DB connection string (default: `sqlite+aiosqlite:///./etch.db`)
 - `ETCH_LOG_LEVEL` — Level for the `etch` loggers (default: `INFO`)
 - `ETCH_ASSENT_DOC_DIR` — Assent ciphertext storage (default: `/var/etch/assent-documents`)
-- `ETCH_ASSENT_IP_SALT` — Salt for hashed client IPs in Assent rate limiting
 - `ETCH_ASSENT_BASE_URL` / `ETCH_ASSENT_API_URL` / `ETCH_ASSENT_HOME` — MCP side only: link host, API host, local key + signed-PDF store
 
 ## Documentation Map
