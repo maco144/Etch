@@ -171,6 +171,35 @@ class TestCreateRecord:
         assert proof.prev_root == first.mmr_root
         assert proof.verify(record_hash=good.record_hash)
 
+    async def test_a_save_that_commits_then_fails_does_not_fork_the_chain(self, client: EtchClient, monkeypatch):
+        """The row reaches the DB but the reply is lost: the next record must not reuse its leaf_index."""
+        from sqlalchemy import select
+
+        from etch import records_api
+        from etch.db import get_session
+        from etch.models import RecordEntry
+        await client.records.create(data={"a": 1})
+        real_session = records_api.get_session
+
+        @contextlib.asynccontextmanager
+        async def commit_then_fail():
+            async with real_session() as session:
+                yield session
+            raise RuntimeError("connection lost after commit")
+        monkeypatch.setattr(records_api, "get_session", commit_then_fail)
+        with pytest.raises(EtchServerError):
+            await client.records.create(data={"lost": True})
+        monkeypatch.setattr(records_api, "get_session", real_session)
+
+        good = await client.records.create(data={"good": True})
+        async with get_session() as session:
+            rows = (await session.execute(select(RecordEntry).order_by(RecordEntry.leaf_index))).scalars().all()
+        assert [r.leaf_index for r in rows] == [0, 1, 2]
+        assert good.chain_position == 2
+        proof = await client.records.proof(good.id)
+        assert proof.prev_root == rows[1].mmr_root
+        assert proof.verify(record_hash=good.record_hash)
+
     async def test_mmr_root_changes(self, client: EtchClient):
         r1 = await client.records.create(data={"a": 1})
         r2 = await client.records.create(data={"b": 2})

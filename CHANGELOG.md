@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A save that commits but then errors no longer forks the chain.** Records, DOOH and Assent now drop the
+  namespace's cached chain when a save fails, so the next write rebuilds it from the database instead of reusing the
+  leaf index of a row that was in fact stored.
 - **`/health` now checks the database and the document folder**, and answers 503 when either fails. It used to answer
   "ok" without looking. assent.to/health now reaches the API instead of the app page.
 - **Assent: a finalized document now accepts no further events.** `POST /v1/assent/stamp` answers 409 for any event

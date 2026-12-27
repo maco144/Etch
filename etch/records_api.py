@@ -295,7 +295,7 @@ async def create_record(body: CreateRecordRequest, auth: AuthContext = Depends(r
             agent_id=record_hash,
         )
         try:
-            with chain.rollback_on_failure(entry):
+            with manager.rollback_on_failure(auth.namespace_id, chain, entry):
                 async with get_session() as session:
                     session.add(RecordEntry(
                         record_id=rec_id,
