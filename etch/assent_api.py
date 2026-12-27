@@ -453,7 +453,8 @@ async def _commit_event(event: AssentEvent) -> AssentReceipt:
     metadata = {"event": stored_event}  # nothing about the sender: the chain never deletes a row
 
     try:
-        with chain.rollback_on_failure(entry):  # a cancelled save must not leave its leaf behind either
+        # a cancelled save must not leave its leaf behind either
+        with manager.rollback_on_failure(ASSENT_NAMESPACE_ID, chain, entry):
             async with get_session() as session:
                 session.add(RecordEntry(
                     record_id=rec_id,
