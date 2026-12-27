@@ -8,6 +8,20 @@
 #
 # Drop the handle_path/handle blocks inside the existing site configuration.
 
+# Request body caps, so an oversize upload is cut off at the proxy. The API
+# enforces the same caps itself (etch/assent_docs_api.py MAX_DOCUMENT_BYTES,
+# etch/watermark_api.py MAX_AUDIO_BYTES). Keep these in step with them.
+(api_body_limits) {
+    @assent_document path /v1/assent/document /v1/assent/document/*
+    request_body @assent_document {
+        max_size 15MiB
+    }
+    # Everything else under /v1: 64 MiB audio plus multipart framing.
+    request_body {
+        max_size 65MiB
+    }
+}
+
 etch.locker {
     encode zstd gzip
 
@@ -19,6 +33,7 @@ etch.locker {
 
     # --- API ---
     handle /v1/* {
+        import api_body_limits
         reverse_proxy etch:8100
     }
     handle /health {
@@ -70,6 +85,7 @@ assent.to {
     }
 
     handle /v1/* {
+        import api_body_limits
         reverse_proxy etch:8100
     }
     handle /health {

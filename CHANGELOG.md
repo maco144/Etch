@@ -21,6 +21,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent document uploads stop reading at 15 MB.** `POST` and `PUT /v1/assent/document` answer 413 as soon as the
+  body passes the cap, or straight away when `Content-Length` says it will. `deploy/Caddyfile.assent` caps request
+  bodies too: 15 MiB for documents, 65 MiB for the rest of `/v1`.
 - **`/health` now checks the database and the document folder**, and answers 503 when either fails. It used to answer
   "ok" without looking. assent.to/health now reaches the API instead of the app page.
 - **Assent: a finalized document now accepts no further events.** `POST /v1/assent/stamp` answers 409 for any event
