@@ -152,11 +152,15 @@ async def clear_stored_ip_hashes() -> int:
         async with get_session() as session:
             rows = (await session.execute(select(RecordEntry).where(
                 RecordEntry.namespace_id == ASSENT_NAMESPACE_ID,
-                RecordEntry.metadata_json.contains('"ip_hash"'),
+                RecordEntry.metadata_json.contains('"ip_hash"', autoescape=True),
             ))).scalars().all()
             changed = 0
             for row in rows:
-                meta = json.loads(row.metadata_json)
+                try:
+                    meta = json.loads(row.metadata_json)
+                except ValueError:
+                    logger.warning(f"[Etch] Record {row.record_id} has unreadable metadata_json; left as is")
+                    continue
                 if isinstance(meta, dict) and "ip_hash" in meta:
                     del meta["ip_hash"]
                     row.metadata_json = json.dumps(meta)
