@@ -1,6 +1,8 @@
 """Tests for the public, anonymous Etch Assent API (/v1/assent/*)."""
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import hashlib
 import json
 
@@ -56,6 +58,8 @@ async def http():
     await ensure_assent_namespace()
     _limiter.reset()
     _followon_limiter.reset()
+    from etch import assent_api
+    assent_api._stamp_lock = asyncio.Lock()  # an asyncio lock belongs to one event loop; each test has its own
 
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
@@ -117,6 +121,44 @@ class TestStamp:
     async def test_rejects_bad_event_type(self, http: httpx.AsyncClient):
         res = await http.post("/v1/assent/stamp", json=_event(event_type="bogus"))
         assert res.status_code == 422
+
+    async def test_concurrent_stamps_for_one_index_admit_exactly_one(self, http: httpx.AsyncClient):
+        results = await asyncio.gather(*(http.post("/v1/assent/stamp", json=_event()) for _ in range(8)))
+        assert sorted(r.status_code for r in results) == [200] + [409] * 7
+        chain = (await http.get("/v1/assent/chain/doc_abc123")).json()
+        assert [e["event_index"] for e in chain["events"]] == [0]
+        assert chain["chain_intact"] is True
+
+    @pytest.mark.parametrize("failure", [RuntimeError("db down"), asyncio.CancelledError()])
+    async def test_a_failed_save_leaves_no_leaf(self, http: httpx.AsyncClient, monkeypatch, failure):
+        from etch import assent_api
+        first = (await http.post("/v1/assent/stamp", json=_event(document_id="doc_first"))).json()
+
+        real_session = assent_api.get_session
+
+        @contextlib.asynccontextmanager
+        async def failing_on_save():
+            async with real_session() as session:
+                def add(row):
+                    raise failure
+                session.add = add
+                yield session
+        monkeypatch.setattr(assent_api, "get_session", failing_on_save)
+        if isinstance(failure, asyncio.CancelledError):
+            with pytest.raises(asyncio.CancelledError):
+                await assent_api._commit_event(assent_api.AssentEvent(**_event()), "203.0.113.1")
+        else:
+            assert (await http.post("/v1/assent/stamp", json=_event())).status_code == 503
+        monkeypatch.setattr(assent_api, "get_session", real_session)
+
+        res = await http.post("/v1/assent/stamp", json=_event())
+        assert res.status_code == 200
+        rec = res.json()
+        assert rec["chain_position"] == first["chain_position"] + 1
+        proof = (await http.get(f"/v1/assent/records/{rec['id']}/proof")).json()
+        assert proof["prev_root"] == first["mmr_root"]
+        leaf = _sha(f"{proof['prev_root']}:record_commit:{proof['payload_hash']}:{proof['timestamp']}")
+        assert leaf == proof["leaf_hash"]
 
     async def test_accepts_uploaded_event_type(self, http: httpx.AsyncClient):
         # `uploaded` is the sender-side event for the send-to-sign flow; it

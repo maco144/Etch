@@ -1,4 +1,6 @@
 """Tests for the MMR audit chain."""
+import pytest
+
 from etch.chain import AuditChain, ChainEntry, InclusionProof, verify_inclusion_proof
 
 
@@ -35,6 +37,17 @@ class TestAuditChain:
         e2 = chain.append("b", {"x": 2})
         assert e2.leaf_index == 1
         assert e2.mmr_root != e1.mmr_root
+
+    def test_rollback_takes_back_only_the_last_leaf(self):
+        chain = AuditChain()
+        first = chain.append("a", {"x": 1})
+        second = chain.append("b", {"x": 2})
+        with pytest.raises(RuntimeError):
+            chain.rollback(first)
+        chain.rollback(second)
+        assert (chain.leaf_count(), chain.current_root()) == (1, first.mmr_root)
+        assert chain.generate_proof(1) is None
+        assert chain.append("c", {"x": 3}).leaf_index == 1
 
     def test_deterministic_payload_hash(self):
         chain = AuditChain()
