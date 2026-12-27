@@ -401,6 +401,23 @@ class TestStamp:
         assert res.status_code == 409
         assert "event_index 0" in res.text or "expected 1" in res.text
 
+    async def test_finalized_document_accepts_no_further_events(self, http: httpx.AsyncClient):
+        await http.post("/v1/assent/stamp", json=_event())
+        res = await http.post("/v1/assent/stamp", json=_event(
+            event_type="finalized", event_index=1, parent_hash=_sha("pdf-v0"), document_hash=_sha("pdf-v1"),
+        ))
+        assert res.status_code == 200
+
+        for event_type in ("signed", "finalized"):
+            res = await http.post("/v1/assent/stamp", json=_event(
+                event_type=event_type, event_index=2, parent_hash=_sha("pdf-v1"), document_hash=_sha("pdf-v2"),
+            ))
+            assert res.status_code == 409, event_type
+            assert "finalized" in res.json()["detail"]
+
+        chain = (await http.get("/v1/assent/chain/doc_abc123")).json()
+        assert [e["event_type"] for e in chain["events"]] == ["created", "finalized"]
+
     async def test_oversize_payload_rejected(self, http: httpx.AsyncClient):
         from etch.assent_api import MAX_PAYLOAD_BYTES
 

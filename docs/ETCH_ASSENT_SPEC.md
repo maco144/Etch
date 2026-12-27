@@ -251,6 +251,7 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
     signed it
   - `scanned` is the paper-intake opener, valid only at `event_index` 0. Its
     `document_hash` is the PDF before the verify stamp
+  - `finalized` is terminal: once a document has one, the server refuses any further event on it (409)
 - `scan_commitment` — `scanned` events only: SHA-256 of the exact `scan-manifest.json` bytes
   attached inside the PDF. Bound into the chain payload. The manifest itself never goes on the
   chain, so the chain doesn't reveal what kind of form it was or how the checks went

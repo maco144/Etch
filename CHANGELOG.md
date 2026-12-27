@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent: a finalized document now accepts no further events.** `POST /v1/assent/stamp` answers 409 for any event
+  on a document that already has a `finalized` event.
 - **Assent stamps are committed one at a time.** Each event index of a document is accepted once; another stamp for
   the same index gets 409. A stamp whose row cannot be saved now leaves no leaf in the chain.
 - **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was
