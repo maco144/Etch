@@ -289,7 +289,7 @@ Enforced server-side in `stamp_event`, not merely asserted:
 - At most 32 events per document (`MAX_EVENTS_PER_DOCUMENT`) — a blast-radius
   ceiling on an anonymous endpoint
 - Event payloads cap at 32 KB (`MAX_PAYLOAD_BYTES`)
-- Client IPs are stored only as a salted hash (`ETCH_ASSENT_IP_SALT`)
+- Events store nothing derived from the client IP; the rate limiter keeps IPs in memory only
 - `chain_intact` also requires each stored event to match its `event_sha256`. The Verify page
   recomputes this in the browser for every signature instead of relying on that flag
 - Any break in the chain means tampering or a client bug; the verify page flags this

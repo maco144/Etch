@@ -20,7 +20,7 @@ from fastapi.responses import JSONResponse
 
 from . import __version__
 from .api import router as proof_router
-from .assent_api import assent_router, ensure_assent_namespace
+from .assent_api import assent_router, clear_stored_ip_hashes, ensure_assent_namespace
 from .assent_docs_api import assent_docs_router, check_store_async
 from .c2pa import c2pa_router
 from .chain_manager import restore_global_chain
@@ -61,6 +61,7 @@ async def lifespan(app: FastAPI):
     await create_tables()
     await restore_global_chain()  # before any request appends; raises rather than restart at leaf 0
     await ensure_assent_namespace()
+    await clear_stored_ip_hashes()
     logger.info("[Etch] Server ready — chain initialized (v1/proof + v1/records + v1/assent)")
     yield
 
