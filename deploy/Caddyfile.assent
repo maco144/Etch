@@ -72,6 +72,9 @@ assent.to {
     handle /v1/* {
         reverse_proxy etch:8100
     }
+    handle /health {
+        reverse_proxy etch:8100
+    }
 
     # SPA routes (verify + sign + home) all resolve to the same entrypoint.
     handle {

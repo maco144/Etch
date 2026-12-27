@@ -10,19 +10,21 @@ Usage:
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.responses import JSONResponse
 
 from . import __version__
 from .api import router as proof_router
 from .assent_api import assent_router, ensure_assent_namespace
-from .assent_docs_api import assent_docs_router
+from .assent_docs_api import assent_docs_router, check_store_async
 from .c2pa import c2pa_router
 from .chain_manager import restore_global_chain
-from .db import create_tables
+from .db import create_tables, ping
 from .dooh_api import dooh_router
 from .glyph_api import glyph_router
 from .records_api import records_router
@@ -80,9 +82,27 @@ app.include_router(glyph_router)
 app.include_router(watermark_router)
 
 
+HEALTH_TIMEOUT_SECONDS = 5
+
+
+async def _check(name: str, probe) -> bool:
+    try:
+        await asyncio.wait_for(probe(), HEALTH_TIMEOUT_SECONDS)
+        return True
+    except Exception as exc:  # noqa: BLE001 — any failure must read as 503, never a 500
+        logger.warning(f"[Etch] health check {name} failed: {exc!r}")
+        return False
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "etch", "version": __version__}
+    """Ready to serve: the database answers and the document store takes writes. 503 otherwise."""
+    probes = {"database": ping, "documents": check_store_async}
+    results = await asyncio.gather(*(_check(name, probe) for name, probe in probes.items()))
+    checks = {name: "ok" if ok else "fail" for name, ok in zip(probes, results)}
+    healthy = all(results)
+    body = {"status": "ok" if healthy else "unavailable", "service": "etch", "version": __version__, "checks": checks}
+    return JSONResponse(body, status_code=200 if healthy else 503)
 
 
 if __name__ == "__main__":

@@ -185,7 +185,7 @@ expected next step, and double-encoding would waste headroom. Extract is
 read-only and registers nothing.
 
 ### Other
-- `GET /health` → `{"status":"ok","service":"etch","version":"0.4.0"}`
+- `GET /health` → `{"status":"ok","service":"etch","version":"0.4.0","checks":{"database":"ok","documents":"ok"}}`; 503 with `"status":"unavailable"` if the database or the document folder fails
 
 ## Core Modules
 
