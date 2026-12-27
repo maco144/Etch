@@ -16,10 +16,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy import select
 
-from .chain import AuditChain
+from .chain import AuditChain, ChainEntry
 from .chain import get_chain as get_global_chain
 from .db import get_session
 from .models import ProofRecord, RecordEntry
@@ -83,6 +85,22 @@ class ChainManager:
             if namespace_id not in self._chains:
                 self._chains[namespace_id] = chain
             return self._chains[namespace_id]
+
+    @contextmanager
+    def rollback_on_failure(self, namespace_id: str, chain: AuditChain, entry: ChainEntry) -> Iterator[None]:
+        """Like ``AuditChain.rollback_on_failure``, but also drop the namespace's cached chain.
+
+        A failed save may still have committed: the reply can be lost or the request cancelled after the
+        row reached the database. Memory can't tell, so the next request rebuilds the chain from the DB
+        instead of reusing this leaf's index. Hold ``write_lock`` around it."""
+        try:
+            with chain.rollback_on_failure(entry):
+                yield
+        except BaseException:
+            with self._lock:
+                if self._chains.get(namespace_id) is chain:
+                    del self._chains[namespace_id]
+            raise
 
     def get_chain_sync(self, namespace_id: str) -> AuditChain | None:
         """Get a cached chain without DB access. Returns None if not loaded yet."""

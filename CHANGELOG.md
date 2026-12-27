@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A save that commits but then errors no longer forks the chain.** Records, DOOH and Assent now drop the
+  namespace's cached chain when a save fails, so the next write rebuilds it from the database instead of reusing the
+  leaf index of a row that was in fact stored.
+- **Assent events no longer store anything derived from the client IP.** Events stored before this hold an `ip_hash`;
+  the server removes it at startup. Chain hashes do not change. `ETCH_ASSENT_IP_SALT` is no longer used.
 - **Assent document uploads stop reading at 15 MB.** `POST` and `PUT /v1/assent/document` answer 413 as soon as the
   body passes the cap, or straight away when `Content-Length` says it will. `deploy/Caddyfile.assent` caps request
   bodies too: 15 MiB for documents, 65 MiB for the rest of `/v1`.

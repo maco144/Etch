@@ -289,7 +289,6 @@ read-only and registers nothing.
 - Env: `ETCH_LOG_LEVEL` (default: `INFO`) — uvicorn configures only its own loggers, so
   `server.configure_logging()` gives the `etch` loggers a handler
 - Env: `ETCH_ASSENT_DOC_DIR` (default: `/var/etch/assent-documents`)
-- Env: `ETCH_ASSENT_IP_SALT` (default: `etch-assent`) — salts hashed client IPs
 - Env (MCP side): `ETCH_ASSENT_BASE_URL` (default `https://assent.to`), `ETCH_ASSENT_API_URL` (default: base URL),
   `ETCH_ASSENT_HOME` (default `~/.etch/assent`; request keys and signed PDFs, 0600)
 

@@ -276,7 +276,6 @@ async with EtchClient(base_url="http://localhost:8100", api_key="etch_live_sk_â€
 | `ETCH_DATABASE_URL` / `DATABASE_URL` | `sqlite+aiosqlite:///./etch.db` | Database connection string |
 | `ETCH_LOG_LEVEL` | `INFO` | Level for the `etch` loggers (dedup suppressions log here) |
 | `ETCH_ASSENT_DOC_DIR` | `/var/etch/assent-documents` | Ciphertext blob storage for Assent send-to-sign |
-| `ETCH_ASSENT_IP_SALT` | `etch-assent` | Salt for hashed client IPs in Assent rate limiting |
 
 Optional extras: `pip install "etch-provenance[postgres]"` (asyncpg), `"etch-provenance[qr]"` (QR sigils), `"etch-provenance[mcp]"`, `"etch-provenance[dev]"`, `"etch-provenance[all]"`.
 
