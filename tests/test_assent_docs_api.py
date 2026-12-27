@@ -108,6 +108,46 @@ class TestUpload:
         res = await client.post("/v1/assent/document", content=big)
         assert res.status_code == 413
 
+    async def test_oversize_stream_refused_while_reading(self, http):
+        """No Content-Length (chunked): the read stops just past the cap."""
+        client, mod = http
+        chunk = b"x" * (1024 * 1024)
+        sent = 0
+
+        async def body():
+            nonlocal sent
+            for _ in range(64):  # 64 MB offered
+                sent += len(chunk)
+                yield chunk
+
+        res = await client.post("/v1/assent/document", content=body())
+        assert res.status_code == 413
+        assert sent <= mod.MAX_DOCUMENT_BYTES + len(chunk)
+        assert not mod.DOC_DIR.exists() or not any(mod.DOC_DIR.iterdir())
+
+    async def test_oversize_content_length_refused_before_reading(self, http):
+        client, mod = http
+        read = 0
+
+        async def body():
+            nonlocal read
+            read += 1
+            yield b"x"
+
+        res = await client.post(
+            "/v1/assent/document",
+            content=body(),
+            headers={"Content-Length": str(mod.MAX_DOCUMENT_BYTES + 1)},
+        )
+        assert res.status_code == 413
+        assert read == 0
+
+    async def test_body_at_cap_accepted(self, http):
+        client, mod = http
+        res = await client.post("/v1/assent/document", content=b"x" * mod.MAX_DOCUMENT_BYTES)
+        assert res.status_code == 200
+        assert res.json()["size"] == mod.MAX_DOCUMENT_BYTES
+
     async def test_rate_limit(self, http):
         client, mod = http
         for _ in range(mod.UPLOAD_MAX_REQUESTS):
