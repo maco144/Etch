@@ -34,7 +34,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import select
 
 from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_payload_binding
 from .chain_manager import get_chain_manager
@@ -356,22 +356,27 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
 
-    # Count existing events for this document and enforce two invariants in
-    # one pass:
+    # Read the document's existing events (at most MAX_EVENTS_PER_DOCUMENT) and
+    # enforce three invariants in one pass:
+    #   * no event after "finalized"     → a finished document stays finished
     #   * event_index == existing_count  → monotonic, no document_id squatting
     #   * existing_count < MAX_EVENTS    → blast-radius ceiling
     try:
         async with get_session() as session:
             existing = await session.execute(
-                select(func.count())
-                .select_from(RecordEntry)
-                .where(
+                select(RecordEntry.metadata_json).where(
                     RecordEntry.namespace_id == ASSENT_NAMESPACE_ID,
                     RecordEntry.external_id == event.document_id,
                 )
             )
-            existing_count = existing.scalar() or 0
+            existing_events = [_stored_event(row) for row in existing.all()]
+        existing_count = len(existing_events)
 
+        if any(e.get("event_type") == "finalized" for e in existing_events):
+            raise HTTPException(
+                status_code=409,
+                detail=f"document {event.document_id} is finalized and accepts no further events",
+            )
         if existing_count >= MAX_EVENTS_PER_DOCUMENT:
             raise HTTPException(
                 status_code=409,

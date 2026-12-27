@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Assent: a finalized document now accepts no further events.** `POST /v1/assent/stamp` answers 409 for any event
+  on a document that already has a `finalized` event.
 - **Signature boxes were invisible on every page but the active one.** On a phone, page 2 showed no box until it was
   tapped, and that tap added a second one. Every page now shows its fields, and a request to a registered approver
   never gets a second box.
