@@ -92,18 +92,32 @@ class _SlidingWindowLimiter:
         self._max = max_requests
         self._buckets: dict[str, deque[float]] = {}
         self._lock = Lock()
+        self._last_sweep = time.time()
 
     def check(self, key: str) -> bool:
         now = time.time()
         cutoff = now - self._window
         with self._lock:
+            # Keys are raw client IPs. Once per window, drop every key whose window is
+            # empty, so an IP that never comes back is gone within two windows.
+            if now - self._last_sweep >= self._window:
+                self._sweep(cutoff)
+                self._last_sweep = now
             bucket = self._buckets.setdefault(key, deque())
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
             if len(bucket) >= self._max:
+                if not bucket:
+                    del self._buckets[key]
                 return False
             bucket.append(now)
             return True
+
+    def _sweep(self, cutoff: float) -> None:
+        """Delete every bucket with no request inside the window. Caller holds the lock."""
+        stale = [key for key, bucket in self._buckets.items() if not bucket or bucket[-1] < cutoff]
+        for key in stale:
+            del self._buckets[key]
 
     def reset(self) -> None:
         with self._lock:
