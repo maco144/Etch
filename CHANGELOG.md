@@ -39,8 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refund on the newest paid period; and refuses the sandbox on every form of the public addresses.
 - **Portable approval receipt.** `etch-assent-receipt export <document_id>` writes one file with the signed PDF,
   the document's events and proofs, and the registered approver's public key; `verify <file>` checks it with no
-  network. A changed PDF, another passkey or an edited event fails. Without `--root` (a chain root saved
-  separately) it shows only that the file and Etch's records agree.
+  network. A changed PDF, another passkey or an edited event fails. It shows that the file and Etch's records
+  agree; `--key` checks the approver's key against a fingerprint you hold, and `--root` checks one event's entry
+  against a root you saved right after it.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
   write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
 

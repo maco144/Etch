@@ -67,6 +67,24 @@ class TestExport:
             await _export(client, req, tmp_path / "r.json")
         assert not (tmp_path / "r.json").exists()
 
+    async def test_pdf_saved_elsewhere_after_etch_deleted_its_copy(self, http, tmp_path):  # noqa: F811
+        client, docs = http
+        key = new_key()
+        await register(client, key)
+        req = await _ask(client)
+        await sign_request(client, req, key)
+        saved = tmp_path / "elsewhere.pdf"
+        await agent.fetch_signed(req.document_id, output_path=saved, api_url="http://testserver", client=client)
+        docs._doc_path(req.document_id).unlink()  # what assent_expire does after 30 days
+        assert (await client.get(f"/v1/assent/document/{req.document_id}")).status_code == 404
+        result = await receipt_mod.export_receipt(req.document_id, tmp_path / "r.json", pdf_path=saved,
+                                                  api_url="http://testserver", client=client)
+        assert result["ok"]
+
+    async def test_not_a_document_id(self, tmp_path):
+        with pytest.raises(agent.AssentError, match="not a document id"):
+            await receipt_mod.export_receipt("../x", tmp_path / "r.json")
+
     async def test_refused_without_an_approver(self, http, tmp_path):  # noqa: F811
         client, _ = http
         req = await agent.request_signature(text="x", base_url="https://assent.to", api_url="http://testserver",
@@ -102,6 +120,10 @@ def edit_committed_event(data):
     proof["event_json"] = proof["event_json"].replace("Dana Ruiz", "Mallory")
 
 
+def other_record_id(data):
+    data["events"][2]["event"]["id"] = "rec_other"
+
+
 def drop_event(data):
     del data["events"][1]
 
@@ -120,7 +142,8 @@ class TestVerify:
         (edit_event, "not the event the chain committed to"),
         (edit_committed_event, "not the event the chain committed to"),
         (drop_event, "out of order"),
-    ], ids=["changed-pdf", "other-passkey", "edited-event", "edited-committed-event", "dropped-event"])
+        (other_record_id, "names a different record"),
+    ], ids=["changed-pdf", "other-passkey", "edited-event", "edited-committed-event", "dropped-event", "record-id"])
     async def test_tampering_fails(self, exported, offline, tmp_path, capsys, tamper, why):
         _, data, _ = exported
         bad = copy.deepcopy(data)
@@ -140,6 +163,17 @@ class TestVerify:
         assert receipt_mod.main(["verify", str(path), "--root", root]) == 0
         assert "after event 3" in capsys.readouterr().out
         assert not receipt_mod.verify_receipt(data, "ab" * 32)["ok"]
+
+    async def test_key_you_hold(self, exported, offline, capsys):
+        _, data, path = exported
+        key = data["approver"]["key_sha256"]
+        assert receipt_mod.main(["verify", str(path), "--key", key.upper()]) == 0
+        assert "the one you gave with --key" in capsys.readouterr().out
+        forged = copy.deepcopy(data)
+        other_passkey(forged)  # a file naming Dana with someone else's key fails against the key you hold
+        assert not receipt_mod.verify_receipt(forged, key=key)["ok"]
+        assert receipt_mod.main(["verify", str(path)]) == 0
+        assert "come from this file" in capsys.readouterr().out
 
     def test_garbage_is_a_failure_not_a_crash(self, tmp_path, capsys):
         assert not receipt_mod.verify_receipt({"format": receipt_mod.FORMAT})["ok"]

@@ -1,7 +1,7 @@
 """A portable approval receipt: one file that shows a registered approver's passkey signed a document.
 
     etch-assent-receipt export <document_id> [-o receipt.json]   # needs the network, once
-    etch-assent-receipt verify receipt.json [--root <saved root>]  # works with networking off
+    etch-assent-receipt verify receipt.json [--key <sha256>] [--root <saved root>]  # works with networking off
 
 The file holds the signed PDF, every Assent event for the document with its inclusion proof, and the approver's
 public key from the local registry. ``verify`` checks, offline:
@@ -12,8 +12,10 @@ public key from the local registry. ``verify`` checks, offline:
   check, over this document's id and the hash of the document that was sent.
 
 That shows the file and Etch's records agree. Etch publishes no root elsewhere, so on its own it can't rule out
-a rewritten chain: a chain root saved separately at the time, passed as ``--root``, is what does. Whose key it is
-rests on whoever confirmed the approver's enrollment code.
+a rewritten chain. A root saved separately right after one of these events (``fetch_signed`` returns the finalized
+one), passed as ``--root``, shows that event's entry is the one Etch had then; this file can't link the other events
+to it. The approver's name and key come from the file: ``--key`` checks the key against a fingerprint you hold.
+Whose key it is rests on whoever confirmed the approver's enrollment code.
 
 The file contains the signed PDF in the clear, so it is written readable by this user only.
 """
@@ -47,9 +49,10 @@ from .assent_agent import (
 )
 
 FORMAT = "etch-assent-receipt/1"
-ABOUT = ("Check with `etch-assent-receipt verify <file>`; it needs no network. It shows this file and Etch's records "
-         "agree. Etch publishes no root elsewhere, so only a chain root saved separately at the time can rule out a "
-         "rewritten chain. That the key is the approver's rests on whoever confirmed their enrollment code.")
+ABOUT = ("Check with `etch-assent-receipt verify <file> --key <approver key sha256>`; it needs no network. It shows "
+         "this file and Etch's records agree. Etch publishes no root elsewhere, so it can't rule out a rewritten chain; "
+         "a root saved separately right after an event covers that event's entry. That the key is the approver's "
+         "rests on whoever confirmed their enrollment code.")
 
 
 def _sha256(data: bytes) -> str:
@@ -67,22 +70,28 @@ def _event_problems(events: list[dict[str, Any]], document_id: str) -> list[str]
             problems.append(f"{label} is out of order")
         if event.get("parent_hash") != (events[i - 1]["event"].get("document_hash") if i else None):
             problems.append(f"{label} does not follow the event before it")
+        if proof.get("record_id") != event.get("id"):
+            problems.append(f"{label} names a different record from its proof")
         if not check_proof(proof, event["mmr_root"], event["document_hash"], document_id)["verified"]:
             problems.append(f"{label} does not recompute to its entry on the chain")
-        elif check_event(proof, event) is not True:
+        elif (committed := check_event(proof, event)) is None:
+            problems.append(f"{label} was recorded before Etch committed events to the chain, so its signer and "
+                            "type can't be checked")
+        elif not committed:
             problems.append(f"{label} is not the event the chain committed to")
     return problems
 
 
-def verify_receipt(receipt: dict[str, Any], root: str | None = None) -> dict[str, Any]:
-    """Check a receipt with no network. Returns {ok, problems, ...} with what was shown."""
+def verify_receipt(receipt: dict[str, Any], root: str | None = None, key: str | None = None) -> dict[str, Any]:
+    """Check a receipt with no network. ``root``: a chain root saved separately; ``key``: the approver's key
+    sha256 as you know it. Returns {ok, problems, ...} with what was shown."""
     try:
-        return _verify(receipt, root)
+        return _verify(receipt, root.strip().lower() if root else None, key.strip().lower() if key else None)
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         return {"ok": False, "problems": [f"not a readable receipt ({type(exc).__name__}: {exc})"]}
 
 
-def _verify(receipt: dict[str, Any], root: str | None) -> dict[str, Any]:
+def _verify(receipt: dict[str, Any], root: str | None, key: str | None) -> dict[str, Any]:
     if receipt.get("format") != FORMAT:
         return {"ok": False, "problems": [f"not an {FORMAT} file"]}
     document_id, events = receipt["document_id"], receipt["events"]
@@ -102,6 +111,8 @@ def _verify(receipt: dict[str, Any], root: str | None) -> dict[str, Any]:
 
     if _sha256(base64.b64decode(approver.public_key, validate=True)) != approver.key_sha256:
         problems.append("the approver's public key does not match its fingerprint")
+    if key and key != approver.key_sha256:
+        problems.append("the approver's key is not the one you gave with --key")
     signature = next((e for e in plain if e["event_type"] == "signed" and signed_by(approver, e, sent)), None)
     if signature is None:
         problems.append(f"no event is signed with {approver.name}'s passkey over the document sent")
@@ -117,7 +128,7 @@ def _verify(receipt: dict[str, Any], root: str | None) -> dict[str, Any]:
         "approver": {"name": approver.name, "email": approver.email, "organization": approver.organization,
                      "key_sha256": approver.key_sha256},
         "signed_record_id": signature["id"] if signature else None,
-        "root_checked": bool(root), "root_event": root_event,
+        "root_checked": bool(root), "root_event": root_event, "key_checked": bool(key),
     }
 
 
@@ -125,17 +136,20 @@ async def export_receipt(
     document_id: str,
     output_path: str | Path,
     *,
+    pdf_path: str | Path | None = None,
     api_url: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict[str, Any]:
     """Gather the receipt for a request sent from this machine, check it as ``verify`` will, and write it."""
+    if Path(document_id).name != document_id:
+        raise AssentError(f"not a document id: {document_id}")
     req = load_request(document_id)
     if not req.approver_email:
         raise AssentError("this request named no approver, so there is no approver's passkey to show")
     path = Path(output_path).expanduser()
     if path.exists():
         raise AssentError(f"{path} already exists; pass another output path")
-    pdf_path = assent_home() / "signed" / f"{document_id}.pdf"
+    pdf_path = Path(pdf_path).expanduser() if pdf_path else assent_home() / "signed" / f"{document_id}.pdf"
     _, api_url = _urls(req.base_url, api_url)
     client, owns = _client(client)
     try:
@@ -188,11 +202,17 @@ def report(result: dict[str, Any]) -> str:
         "Checked offline. This shows the file and Etch's records agree.",
     ]
     if not result["root_checked"]:
-        lines.append("Etch publishes no root elsewhere, so this can't rule out a rewritten chain. A chain root you "
-                     "saved separately at the time can: pass it with --root.")
+        lines.append("Etch publishes no root elsewhere, so this can't rule out a rewritten chain. A root you saved "
+                     "separately right after one of these events shows that event's entry is the one Etch had then: "
+                     "pass it with --root.")
     else:
-        lines.append(f"Your saved root is the chain root after event {result['root_event']}: that entry is the one "
-                     "Etch had when you saved the root.")
+        lines.append(f"Your saved root is the chain root right after event {result['root_event']}: that entry is the "
+                     "one Etch had when you saved the root. This file can't link the other events to it.")
+    if result["key_checked"]:
+        lines.append("The approver's key is the one you gave with --key.")
+    else:
+        lines.append(f"The approver's name and key come from this file. Compare the key sha256 with one you have "
+                     f"from {a['name']}, or pass it with --key.")
     lines.append(f"That the key is {a['name']}'s rests on whoever confirmed their enrollment code.")
     return "\n".join(lines)
 
@@ -203,16 +223,18 @@ def main(argv: list[str] | None = None) -> int:
     exp = sub.add_parser("export", help="write the receipt for a request sent from this machine")
     exp.add_argument("document_id")
     exp.add_argument("-o", "--output", type=Path, help="default: ./<document_id>.receipt.json")
+    exp.add_argument("--pdf", type=Path, help="the signed PDF, if it isn't where fetch_signed saves it")
     ver = sub.add_parser("verify", help="check a receipt; needs no network")
     ver.add_argument("file", type=Path)
-    ver.add_argument("--root", help="a chain root you saved separately from this file")
+    ver.add_argument("--root", help="a chain root you saved separately, right after one of the events")
+    ver.add_argument("--key", help="the approver's key sha256, as you know it apart from this file")
     args = ap.parse_args(argv)
 
     if args.command == "export":
         try:
             done = asyncio.run(export_receipt(args.document_id, args.output or Path(
-                f"{Path(args.document_id).name}.receipt.json")))
-        except AssentError as exc:
+                f"{Path(args.document_id).name}.receipt.json"), pdf_path=args.pdf))
+        except (AssentError, httpx.HTTPError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             return 1
         print(f"wrote {done['path']} (it contains the signed PDF; readable by you only)\n")
@@ -223,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"FAILED: can't read {args.file} ({exc})")
         return 1
-    result = verify_receipt(receipt, args.root)
+    result = verify_receipt(receipt, args.root, args.key)
     print(report(result))
     return 0 if result["ok"] else 1
 
