@@ -706,3 +706,51 @@ class TestVerifyByHash:
         body = res.json()
         assert set(body["document_ids"]) == {"doc_a", "doc_b"}
         assert body["match_count"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Rate limiter memory: keys are raw client IPs, so they must not linger
+# ---------------------------------------------------------------------------
+
+class TestLimiterForgetsIdleClients:
+    @pytest.fixture
+    def clock(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from etch import assent_api
+
+        now = SimpleNamespace(t=1_000_000.0)
+        monkeypatch.setattr(assent_api, "time", SimpleNamespace(time=lambda: now.t))
+        return now
+
+    def test_a_client_that_never_returns_is_swept(self, clock):
+        from etch.assent_api import _SlidingWindowLimiter
+
+        limiter = _SlidingWindowLimiter(window_seconds=60, max_requests=2)
+        assert limiter.check("203.0.113.7")
+        clock.t += 30
+        assert limiter.check("198.51.100.1")
+        clock.t += 31  # 203.0.113.7's window is now empty; 198.51.100.1's is not
+        assert limiter.check("192.0.2.9")
+        assert set(limiter._buckets) == {"198.51.100.1", "192.0.2.9"}
+
+    def test_no_client_outlives_two_windows_of_silence(self, clock):
+        from etch.assent_api import _SlidingWindowLimiter
+
+        limiter = _SlidingWindowLimiter(window_seconds=60, max_requests=2)
+        for i in range(50):
+            assert limiter.check(f"10.0.0.{i}")
+        clock.t += 121
+        assert limiter.check("192.0.2.9")
+        assert set(limiter._buckets) == {"192.0.2.9"}
+
+    def test_a_returning_client_is_counted_afresh(self, clock):
+        from etch.assent_api import _SlidingWindowLimiter
+
+        limiter = _SlidingWindowLimiter(window_seconds=60, max_requests=2)
+        assert limiter.check("203.0.113.7")
+        assert limiter.check("203.0.113.7")
+        assert not limiter.check("203.0.113.7")
+        clock.t += 61
+        assert limiter.check("203.0.113.7")
+        assert len(limiter._buckets["203.0.113.7"]) == 1
