@@ -4,26 +4,28 @@
 import type { AssentChainResponse, AssentReceipt, PasskeyProof } from "./etch";
 import { bufferToBase64, bufferToHex, sha256OfString, toArrayBuffer } from "./hash";
 
-const STATEMENT_TYPE = "etch-assent-passkey/1";
+const STATEMENT_TYPE = "etch-assent-passkey/2"; // names email_hash
+const STATEMENT_TYPE_V1 = "etch-assent-passkey/1"; // named the plain email; only records from before the hash
 
 export type PasskeyCheck =
   | "valid"
   | "unavailable" // signed before Assent kept what's needed to check it
   | "invalid";
 
-/** The text the signer's device signs: this document, and the name shown with the signature. */
+/** The text the signer's device signs: this document, the name shown with the signature, and the salted
+ *  hash Etch stores for the email (fetchEmailHash). Never the email itself: the statement is public forever. */
 export function buildStatement(args: {
   documentId: string;
   documentHash: string;
   name?: string;
-  email?: string;
+  emailHash?: string;
 }): string {
   return JSON.stringify({
     type: STATEMENT_TYPE,
     document_id: args.documentId,
     document_hash: args.documentHash,
     name: args.name ?? null,
-    email: args.email ?? null,
+    email_hash: args.emailHash ?? null,
   });
 }
 
@@ -46,13 +48,14 @@ export async function checkPasskeys(chain: AssentChainResponse): Promise<Passkey
 
 async function verify(receipt: AssentReceipt, passkey: PasskeyProof): Promise<boolean> {
   const said = JSON.parse(passkey.statement) as Record<string, unknown>;
-  const expected: Record<string, unknown> = {
-    type: STATEMENT_TYPE,
+  const common = {
     document_id: receipt.document_id,
     document_hash: receipt.document_hash,
     name: receipt.signer?.name ?? null,
-    email: receipt.signer?.email ?? null,
   };
+  const expected: Record<string, unknown> = said.type === STATEMENT_TYPE_V1
+    ? { type: STATEMENT_TYPE_V1, ...common, email: receipt.signer?.email ?? null }
+    : { type: STATEMENT_TYPE, ...common, email_hash: receipt.signer?.email_hash ?? null };
   const keys = Object.keys(expected);
   if (Object.keys(said).length !== keys.length || keys.some((k) => said[k] !== expected[k])) return false;
 

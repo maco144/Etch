@@ -61,7 +61,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
             <div className="text-lg">
               {signedEvent.signer.email ??
                 signedEvent.signer.name ??
-                "Anonymous signer"}
+                (signedEvent.signer.email_hash ? "Signer who gave an email" : "Anonymous signer")}
             </div>
             <div className="text-sm text-text-dim">
               via{" "}
@@ -136,7 +136,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
 const SIGNER_CHECK_TEXT: Record<Exclude<SignerCheck, "mismatch"> | "checking" | "failed", string> = {
   checking: "Checking the signer details against the chain…",
   "on-chain":
-    "Your browser checked these signer details against the chain. They haven't changed since signing. The name and email were typed by the signer.",
+    "Your browser checked these signer details against the chain. They haven't changed since signing. The name and email were typed by the signer; since 28 December 2026 the chain keeps the email only as a salted hash.",
   "not-covered":
     "This was signed before signer details were locked to the chain. The document is covered; the name and email are not.",
   failed: "Couldn't check the signer details against the chain. Reload to try again.",

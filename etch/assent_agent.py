@@ -450,7 +450,7 @@ def _signer_summary(signer: dict[str, Any] | None) -> dict[str, Any] | None:
     # The passkey proof is kilobytes of base64 and means nothing to an agent; fetch_signed checks it and
     # reports the result, and the credential id is enough to tell two passkeys apart. Name and email are
     # typed by the signer.
-    out = {k: signer[k] for k in ("method", "name", "email", "credential_id") if signer.get(k)}
+    out = {k: signer[k] for k in ("method", "name", "email", "email_hash", "credential_id") if signer.get(k)}
     return out or None
 
 
@@ -548,7 +548,8 @@ async def signature_status(
 # ---------------------------------------------------------------------------
 
 SIGNER_IDENTITY_NOTE = (
-    "Signer name and email are typed by the signer, not verified by Etch. signer_on_chain true means they are what "
+    "Signer name and email are typed by the signer, not verified by Etch. Since 2026-12-28 the chain keeps only "
+    "email_hash, a salted hash of the email, not the email itself. signer_on_chain true means they are what "
     "was entered at signing and have not changed since; false means the record predates that commitment.")
 
 
@@ -618,7 +619,15 @@ def _passkey_summary(event: dict[str, Any]) -> dict[str, Any] | None:
     return {"verified": True, **asdict(result)}
 
 
-def _approval(req: SignatureRequest, events: list[dict[str, Any]]) -> dict[str, Any] | None:
+async def _email_hash(client: httpx.AsyncClient, api_url: str, email: str) -> str:
+    """What Etch stores in place of ``email`` on the chain. Only Etch holds the salt."""
+    res = await client.post(f"{api_url}/v1/assent/email-hash", json={"email": email})
+    if res.status_code != 200:
+        raise _api_error(res, "email hash")
+    return res.json()["email_hash"]
+
+
+def _approval(req: SignatureRequest, events: list[dict[str, Any]], email_hash: str | None) -> dict[str, Any] | None:
     """The signature by the approver this went to. None if it went to nobody in particular; raises if missing.
 
     Compared with the hash of what we sent, not the finished PDF: anyone holding the link can produce that.
@@ -632,7 +641,7 @@ def _approval(req: SignatureRequest, events: list[dict[str, Any]]) -> dict[str, 
     if approver.key_sha256 != req.approver_key_sha256:
         raise NotApproved(f"{approver.name} registered a new passkey after this was sent. Send it again.")
     for event in events:
-        if event["event_type"] == "signed" and signed_by(approver, event, req.document_hash):
+        if event["event_type"] == "signed" and signed_by(approver, event, req.document_hash, email_hash):
             return {"name": approver.name, "email": approver.email, "organization": approver.organization,
                     "key_sha256": approver.key_sha256, "record_id": event["id"]}
     raise NotApproved(f"it came back without a signature from {approver.name}'s registered passkey")
@@ -699,7 +708,8 @@ async def fetch_signed(
                                   "Do not rely on this signature.")
             signature["signer_on_chain"] = bool(on_chain)
             signature["passkey"] = _passkey_summary(event)
-        approved_by = _approval(req, [by_id[s["record_id"]] for s in status["signatures"]])
+        email_hash = await _email_hash(client, api_url, req.approver_email) if req.approver_email else None
+        approved_by = _approval(req, [by_id[s["record_id"]] for s in status["signatures"]], email_hash)
     finally:
         if owns:
             await client.aclose()

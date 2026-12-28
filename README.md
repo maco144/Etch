@@ -169,6 +169,7 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 | `GET` | `/v1/assent/records/{record_id}` | Single receipt |
 | `GET` | `/v1/assent/records/{record_id}/proof` | Public inclusion proof |
 | `GET` | `/v1/assent/verify?hash={sha256}` | Find events by document hash |
+| `POST` | `/v1/assent/email-hash` | The salted hash stored in place of a signer's email |
 | `POST`/`GET`/`PUT`/`HEAD` | `/v1/assent/document[/{doc_id}]` | Opaque ciphertext store (10 uploads/hr per IP, 15 MB, deleted 30 days after upload) |
 
 **Optional: use a namespace key.** Send `Authorization: Bearer etch_live_sk_...` with a document's first stamp and the
@@ -296,6 +297,7 @@ async with EtchClient(base_url="http://localhost:8100", api_key="etch_live_sk_â€
 | `ETCH_LOG_LEVEL` | `INFO` | Level for the `etch` loggers (dedup suppressions log here) |
 | `ETCH_ASSENT_DOC_DIR` | `/var/etch/assent-documents` | Ciphertext blob storage for Assent send-to-sign |
 | `SQUARE_*`, `ETCH_SALES_OPEN`, `ETCH_PUBLIC_URL` | unset | Square checkout, off by default: [`docs/BILLING.md`](docs/BILLING.md) |
+| `ETCH_ASSENT_EMAIL_SALT` | *(none)* | Secret salt for the signer email hash on the Assent chain. Unset: events with an email are refused. Never change it: old hashes stop matching |
 
 Optional extras: `pip install "etch-provenance[postgres]"` (asyncpg), `"etch-provenance[qr]"` (QR sigils), `"etch-provenance[mcp]"`, `"etch-provenance[dev]"`, `"etch-provenance[all]"`.
 

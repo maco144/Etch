@@ -11,6 +11,7 @@ import {
   downloadDocument,
   EtchApiError,
   fetchDocumentChain,
+  fetchEmailHash,
   replaceDocument,
   stampEvent,
   type AssentEventPayload,
@@ -578,12 +579,14 @@ export default function Sign() {
     setSigningFieldId(fieldId);
     setBusyMsg("Waiting for your authenticator…");
     try {
+      // The statement is public forever, so it names the hash Etch will store, never the email.
+      const emailHash = stage.signer.email ? await fetchEmailHash(stage.signer.email) : undefined;
       const sig = await signWithPasskey({
         statement: buildStatement({
           documentId,
           documentHash: lastHashRef.current,
           name: stage.signer.name || undefined,
-          email: stage.signer.email || undefined,
+          emailHash,
         }),
         userEmail: stage.signer.email || undefined,
         userName: stage.signer.name || undefined,
@@ -922,7 +925,9 @@ export default function Sign() {
               <div className="text-xs text-text-muted mb-3">
                 {approver
                   ? "This was sent to one approver. Only their registered passkey can approve it."
-                  : "Shown on the verify page. Optional — leave blank to sign anonymously."}
+                  : "Optional — leave blank to sign anonymously."}{" "}
+                The name goes on the public chain for good; the email only as a salted hash.{" "}
+                <Link to={pathFor("privacy")}>Privacy notice</Link>
               </div>
               <label className="block text-xs text-text-dim mb-1">Name</label>
               <input

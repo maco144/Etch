@@ -25,7 +25,10 @@ export interface SignerInfo {
   passkey?: PasskeyProof;
   /** Only on old records: a bare signature, without the key or data needed to check it. */
   attestation?: string;
+  /** Sent by the browser, never stored: Etch swaps it for email_hash. Old records still have it. */
   email?: string;
+  /** HMAC-SHA256 of the email with a salt only Etch holds; what records keep since 2026-12-28. */
+  email_hash?: string;
   name?: string;
 }
 
@@ -147,6 +150,16 @@ export async function stampEvent(
     body: JSON.stringify(payload),
   });
   return asJson<AssentReceipt>(res);
+}
+
+/** The salted hash Etch will store in place of this email. A passkey statement names it. */
+export async function fetchEmailHash(email: string): Promise<string> {
+  const res = await fetch(`${apiBase()}/v1/assent/email-hash`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  return (await asJson<{ email_hash: string }>(res)).email_hash;
 }
 
 export async function fetchDocumentChain(

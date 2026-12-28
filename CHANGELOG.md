@@ -15,9 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   claim until counsel has reviewed them. The Assent home, footer, link preview and the C2PA docstring no longer promise
   more than that. `tests/test_claims.py` keeps these words out. The Assent bundle is rebuilt
   and includes the Send page's 30-day expiry text.
+- **Assent keeps only a salted hash of a signer's email on the chain.** The server swaps `signer.email` for
+  `email_hash`, HMAC-SHA256 with `ETCH_ASSENT_EMAIL_SALT` (required for events with an email; keep it out of the
+  repo and never change it). Passkeys now sign an `etch-assent-passkey/2` statement naming the hash; one naming the
+  plain email is refused. The typed name stays. Events from before keep their email and still verify.
+  New `POST /v1/assent/email-hash`; `fetch_signed` uses it to recognise an approver.
 
 ### Added
 
+- **Privacy notice on the signing site** (`/privacy`, `/assent/privacy`, linked from the footer and the identity
+  panel): what the chain keeps forever, that older signatures keep the plain email, and 30 days for documents.
 - **Namespace plans and Assent approval counts.** A namespace key may be sent with a document's first Assent stamp;
   its finalize then counts as one approval in that namespace's month. Each namespace has a plan with a monthly
   allowance (`etch/plans.py`, placeholder numbers). `GET /v1/account` shows it. Anonymous Assent and all

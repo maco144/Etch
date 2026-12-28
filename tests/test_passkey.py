@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from etch import assent_agent as agent
+from etch.assent_api import email_hash
 from etch.passkey import STATEMENT_TYPE, PasskeyError, verify_passkey
 
 from .test_assent_agent import _fetch, _recipient, _send, _stamp, http  # noqa: F401
@@ -33,9 +34,10 @@ def sign_event(event: dict, key=None, *, origin="https://assent.to", rp_host=Non
     """Return a copy of ``event`` signed the way Sign.tsx and an authenticator would."""
     key = key or ec.generate_private_key(ec.SECP256R1())
     signer = event["signer"]
+    hashed = signer.get("email_hash") or (email_hash(signer["email"]) if signer.get("email") else None)
     text = json.dumps(statement or {
         "type": STATEMENT_TYPE, "document_id": event["document_id"], "document_hash": event["document_hash"],
-        "name": signer.get("name"), "email": signer.get("email")}, ensure_ascii=False, separators=(",", ":"))
+        "name": signer.get("name"), "email_hash": hashed}, ensure_ascii=False, separators=(",", ":"))
     challenge = base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
     client = json.dumps({"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": False}).encode()
     host = rp_host or origin.split("//")[1].split(":")[0]
@@ -52,7 +54,7 @@ def sign_event(event: dict, key=None, *, origin="https://assent.to", rp_host=Non
 EVENT = {
     "document_id": "doc_passkey", "event_type": "signed", "event_index": 1, "document_hash": "ab" * 32,
     "parent_hash": "ab" * 32,
-    "signer": {"method": "webauthn", "credential_id": "Y3JlZA==", "name": "Zoë Ruiz", "email": "zoe@example.com"},
+    "signer": {"method": "webauthn", "credential_id": "Y3JlZA==", "name": "Zoë Ruiz", "email_hash": "e1" * 32},
 }
 
 
@@ -76,7 +78,8 @@ def test_the_same_passkey_is_recognisable_and_touch_only_is_reported():
     {"document_id": "doc_other"},  # lifted onto another record for the same PDF
     {"document_hash": "cd" * 32},
     {"signer": {"name": "Mallory"}},
-    {"signer": {"email": None}},
+    {"signer": {"email_hash": None}},
+    {"signer": {"email_hash": "e2" * 32}},
 ])
 def test_a_signature_covers_the_document_and_the_name(change):
     event = sign_event(EVENT)
@@ -114,15 +117,26 @@ def test_another_keys_signature_fails():
 
 
 def test_shared_fixture_still_verifies():
-    for event in json.loads(FIXTURE.read_text()):
+    events = json.loads(FIXTURE.read_text())
+    for event in events:
         verify_passkey(event)
+    # the old events name the email itself; they stay on the chain as they are and still verify
+    assert {json.loads(e["signer"]["passkey"]["statement"])["type"] for e in events} == {
+        "etch-assent-passkey/1", STATEMENT_TYPE}
+
+
+def test_an_old_statement_covers_the_plain_email():
+    old = next(e for e in json.loads(FIXTURE.read_text()) if "email" in e["signer"])
+    with pytest.raises(PasskeyError, match="different document or signer"):
+        verify_passkey({**old, "signer": {**old["signer"], "email": "other@example.com"}})
 
 
 class TestStampAndFetch:
     async def _signed(self, client, tamper=None):
         req = await _send(client, text="Approve it.")
         await _recipient(client, req, stop_after="created")
-        event = sign_event({**EVENT, "document_id": req.document_id, "document_hash": req.document_hash,
+        signer = {k: v for k, v in EVENT["signer"].items() if k != "email_hash"} | {"email": "Zoe@Example.com "}
+        event = sign_event({**EVENT, "signer": signer, "document_id": req.document_id, "document_hash": req.document_hash,
                             "parent_hash": req.document_hash, "event_index": 2, "kind": "assent.event",
                             "schema_version": 1})
         if tamper:
@@ -155,6 +169,43 @@ class TestStampAndFetch:
         assert signature["passkey"]["verified"] is not old_client
         assert signature["signer_on_chain"] is True
         assert "statement" not in json.dumps(signature)
+
+    async def test_the_chain_keeps_a_salted_hash_of_the_email_not_the_email(self, http):  # noqa: F811
+        client, _ = http
+        req, event = await self._signed(client)
+        res = await client.post("/v1/assent/stamp", json=event)
+        assert res.status_code == 200, res.text
+        assert res.json()["signer"]["email_hash"] == email_hash("zoe@example.com")
+        assert res.json()["signer"]["email_hash"] != hashlib.sha256(b"zoe@example.com").hexdigest()  # salted
+        chain = await client.get(f"/v1/assent/chain/{req.document_id}")
+        proof = await client.get(f"/v1/assent/records/{res.json()['id']}/proof")
+        for text in (res.text, chain.text, proof.text):
+            assert "example.com" not in text.lower()
+        verify_passkey(chain.json()["events"][-1])  # anyone can still check the stored signature
+        hashed = await client.post("/v1/assent/email-hash", json={"email": "ZOE@example.com"})
+        assert hashed.json()["email_hash"] == res.json()["signer"]["email_hash"]
+
+    @pytest.mark.parametrize("statement", ["plain-email", "client-hash"])
+    async def test_a_plain_email_or_a_clients_own_hash_never_reaches_the_chain(self, http, statement):  # noqa: F811
+        client, _ = http
+        req, event = await self._signed(client)
+        if statement == "plain-email":  # a tab opened before this shipped signs the v1 statement
+            stmt = {"type": "etch-assent-passkey/1", "document_id": req.document_id,
+                    "document_hash": req.document_hash, "name": "Zoë Ruiz", "email": "zoe@example.com"}
+            event = sign_event({**event, "signer": {**event["signer"], "email": "zoe@example.com"}}, statement=stmt)
+        else:
+            event["signer"]["email_hash"] = email_hash("zoe@example.com")
+        res = await client.post("/v1/assent/stamp", json=event)
+        assert res.status_code == 422, res.text
+        assert (await client.get(f"/v1/assent/chain/{req.document_id}")).json()["event_count"] == 2
+
+    async def test_without_a_salt_no_email_is_stored(self, http, monkeypatch):  # noqa: F811
+        client, _ = http
+        req, event = await self._signed(client)
+        monkeypatch.delenv("ETCH_ASSENT_EMAIL_SALT")
+        assert (await client.post("/v1/assent/stamp", json=event)).status_code == 503
+        assert (await client.post("/v1/assent/email-hash", json={"email": "a@b.c"})).status_code == 503
+        assert (await client.get(f"/v1/assent/chain/{req.document_id}")).json()["event_count"] == 2
 
     async def test_drawn_signatures_have_no_passkey(self, http):  # noqa: F811
         client, _ = http

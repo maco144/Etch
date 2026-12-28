@@ -20,6 +20,7 @@ import httpx
 import pytest
 
 from etch import assent_agent as agent
+from etch.assent_api import email_hash
 
 
 @pytest.fixture
@@ -307,7 +308,7 @@ class TestSignatureStatus:
         req = await _send(client, text="x")
         await _recipient(client, req)
         st = await _status(client, req.document_id)
-        assert st["signatures"][0]["signer"] == {"method": "drawn", "name": "Alex", "email": "a@example.com"}
+        assert st["signatures"][0]["signer"] == {"method": "drawn", "name": "Alex", "email_hash": email_hash("a@example.com")}
         assert st["signatures"][0]["page"] == 1
         assert st["verify_url"] == f"https://assent.to/verify/{st['finalized_record_id']}"
         assert [e["type"] for e in st["events"]] == ["uploaded", "created", "field_added", "signed", "finalized"]
