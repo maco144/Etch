@@ -45,6 +45,7 @@ def expire_documents(*, now: float | None = None, days: int = RETENTION_DAYS, dr
             if path.suffix:  # .token / .partial: removed with their document, or here once orphaned
                 if path.with_suffix("").exists() or path.stat().st_mtime >= cutoff:
                     continue
+                logger.info(f"[Etch] {'would remove' if dry_run else 'removing'} leftover {path.name}")
                 if not dry_run:
                     path.unlink(missing_ok=True)
                 continue
@@ -52,8 +53,9 @@ def expire_documents(*, now: float | None = None, days: int = RETENTION_DAYS, dr
                 continue
             if not dry_run:
                 path.unlink(missing_ok=True)
-                assent_docs_api._token_path(path.name).unlink(missing_ok=True)
             expired.append(path.name)
+            if not dry_run:  # a token left here is swept as an orphan next run
+                assent_docs_api._token_path(path.name).unlink(missing_ok=True)
         except OSError as exc:  # one unreadable file must not stop the sweep
             logger.warning(f"[Etch] could not expire {path.name}: {exc}")
     return expired
