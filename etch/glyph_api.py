@@ -198,7 +198,7 @@ _RESOLVER_HTML = """<!doctype html>
   <div class="verdict" id="verdict"></div>
 </div>
 
-<footer>Powered by <a href="/" style="color:inherit">Etch</a> · tamper-evident Merkle chain</footer>
+<footer>Powered by <a href="/" style="color:inherit">Etch</a> · tamper-evident hash chain</footer>
 
 <script>
 const target = "{content_hash}";

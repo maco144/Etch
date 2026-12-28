@@ -1,5 +1,5 @@
 """
-Merkle Mountain Range (MMR) audit chain.
+Linear hash-chain audit log. Not a Merkle tree: ``mmr_root`` is a historical field name for the running root.
 
 Provides tamper-evident sequential logging where each entry commits to
 all previous entries via a hash chain. Any tampering with a historical
@@ -103,7 +103,7 @@ RECORD_COMMIT_VERIFICATION_STEPS = [
 
 def verify_inclusion_proof(proof: InclusionProof) -> bool:
     """
-    Verify an InclusionProof without trusting the server.
+    Recompute an InclusionProof's hashes. Shows the server's records agree, not that it never rewrote them.
 
     Returns True if the proof is internally consistent (leaf_hash and
     mmr_root recompute correctly from prev_root + content + timestamp).
@@ -121,7 +121,7 @@ def verify_inclusion_proof(proof: InclusionProof) -> bool:
 
 class AuditChain:
     """
-    Thread-safe in-memory MMR audit chain with persistence hooks.
+    Thread-safe in-memory audit hash chain with persistence hooks.
 
     The chain guarantees: if any historical entry is modified,
     all subsequent leaf_hash values will not match their expected values.
@@ -229,7 +229,7 @@ class AuditChain:
             raise
 
     def current_root(self) -> str:
-        """Return the current MMR root (read-only)."""
+        """Return the current chain root (read-only)."""
         with self._lock:
             return self._current_root
 

@@ -125,8 +125,9 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
       </div>
 
       <p className="text-xs text-text-muted text-center">
-        This receipt is independently verifiable offline. Anyone can download the
-        receipt JSON and verify the Merkle chain without talking to Etch.
+        Anyone can download the receipt JSON and recompute its hashes offline. That
+        checks that Etch's records agree. It can't rule out Etch rewriting its own
+        chain, since Etch doesn't publish its roots anywhere else yet.
       </p>
     </div>
   );

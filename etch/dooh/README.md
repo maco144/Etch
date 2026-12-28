@@ -16,7 +16,7 @@ a specific screen at a specific time. This SDK closes that gap with:
 
 - **Bilateral signing** — every play gets a receipt signed by both the player
   (screen) and the venue (media owner). Neither side can unilaterally forge.
-- **Etch anchoring** — every signed bundle's hash is committed to an MMR
+- **Etch anchoring** — every signed bundle's hash is committed to an Etch hash-chain
   chain in an advertiser-owned namespace. Tamper-evident, append-only.
 - **Offline verifier** — anyone with the bundle, the advertiser's identity
   manifest, and the namespace's published chain root can verify the receipt.
@@ -140,8 +140,8 @@ is purely about where the bundle JSON lives.
   No global PKI, no mandatory registry.
 - **One namespace per advertiser.** Etch chains are namespace-isolated;
   one advertiser's chain cannot affect another's.
-- **Receipt-per-play, not Merkle-of-Merkles batched leaves.** Micro-batching
-  is an SDK transport detail; each play still gets its own MMR leaf.
+- **Receipt-per-play, not batched leaves under one tree.** Micro-batching
+  is an SDK transport detail; each play still gets its own chain leaf.
 - **Cooperative fraud is a documented limit, not a hidden one.** The spec's
   *What this protocol does NOT prove* section names it explicitly. Mitigation
   path: three-party receipts → sensors → hardware attestation.

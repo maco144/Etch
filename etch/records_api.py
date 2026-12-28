@@ -2,7 +2,7 @@
 Etch SoR API — /v1/records
 
 System of Record provenance primitive. Every record committed through this API
-gets a cryptographic receipt (Merkle MMR) proving it existed in a specific state
+gets a hash-chain receipt showing, per Etch's records, it existed in a specific state
 at a specific time.
 
 Endpoints:
@@ -102,7 +102,7 @@ class RecordReceipt(BaseModel):
     object: str = "record"
     record_hash: str = Field(description="SHA-256 hex of the record data")
     leaf_hash: str = Field(description="Chain commitment hash")
-    mmr_root: str = Field(description="MMR root after this record")
+    mmr_root: str = Field(description="Chain root after this record")
     chain_position: int = Field(description="Leaf index in the namespace chain")
     chain_depth: int = Field(description="Total records in namespace chain")
     timestamp: float = Field(description="Unix timestamp (seconds, UTC)")

@@ -5,11 +5,11 @@ build-backend = "hatchling.build"
 [project]
 name = "etch-provenance"
 version = "0.4.0"
-description = "Content provenance on a tamper-evident Merkle chain — register, verify, and prove content existed at a point in time."
+description = "Content provenance on a tamper-evident hash chain — register, verify, and prove content existed at a point in time."
 readme = "README.md"
 license = { text = "Rising Sun License v1.0" }
 requires-python = ">=3.11"
-keywords = ["provenance", "merkle", "content-authenticity", "tamper-evident", "c2pa"]
+keywords = ["provenance", "hash-chain", "content-authenticity", "tamper-evident", "c2pa"]
 authors = [{ name = "Etch Contributors" }]
 classifiers = [
     "Development Status :: 3 - Alpha",

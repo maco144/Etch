@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Pages and docs say what a proof shows.** Checking a proof shows that Etch's records agree. Etch publishes no root
+  elsewhere yet, so a proof can't rule out Etch rewriting its own chain. Wording that promised more is gone. The
+  structure is called a hash chain, not a Merkle tree (the `mmr_root` field keeps its name). The Assent pages and spec make no e-signature statute or signature-level
+  claim until counsel has reviewed them. `tests/test_claims.py` keeps these words out. The Assent bundle is rebuilt.
+
 ### Added
 
 - **Code approval replay page** (`site/approval/code`, https://etch.locker/approval/code/). Steps through a recorded run of
@@ -277,7 +284,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Initial extraction of Etch as a standalone project: the MMR audit chain
+- Initial extraction of Etch as a standalone project: the audit hash chain
   (`AuditChain`, `ChainEntry`, `InclusionProof`), offline verification via
   `verify_inclusion_proof()`, and the legacy `/v1/proof/*` registration API.
 - Async Python SDK (`EtchClient`).

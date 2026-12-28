@@ -1,6 +1,6 @@
 # Etch
 
-**Content provenance on a tamper-evident Merkle chain. Register, verify, and prove content existed at a point in time.**
+**Content provenance on a tamper-evident hash chain. Register, verify, and prove content existed at a point in time.**
 
 ```bash
 pip install etch-provenance   # imports as `etch`
@@ -10,13 +10,12 @@ pip install etch-provenance   # imports as `etch`
 
 ## Why Etch?
 
-C2PA embeds provenance in media files. Blockchain attestation services cost gas and take minutes. Etch gives you cryptographic content provenance with a single HTTP call — sub-millisecond, privacy-preserving (content is never stored), and independently verifiable.
+C2PA embeds provenance in media files. Blockchain attestation services cost gas and take minutes. Etch gives you cryptographic content provenance with a single HTTP call — sub-millisecond, privacy-preserving (content is never stored), and checkable by anyone holding the receipt.
 
 | Feature | Etch | C2PA | On-chain attestation |
 |---------|:----:|:----:|:--------------------:|
 | Sub-millisecond registration | Yes | N/A (embedded) | No (block time) |
 | Content never stored | Yes | No (embedded in file) | Varies |
-| Offline verification | Yes | Yes | Requires node |
 | No gas fees | Yes | N/A | No |
 | Tamper-evident chain | Yes | Yes | Yes |
 
@@ -224,7 +223,7 @@ Embed returns lossless WAV; the spread-spectrum layer survives the artist's own 
 
 ## How it works
 
-Etch uses a Merkle Mountain Range (MMR) hash chain. Each proof receipt commits to all previous entries:
+Etch keeps a hash chain: each leaf hashes the root before it, so every root commits to all earlier entries. It is a plain chain, not a Merkle tree. (The field is still called `mmr_root` for compatibility.)
 
 ```
 payload_hash = SHA256(payload_json)          # payload_json names the content hash
@@ -234,7 +233,9 @@ mmr_root     = SHA256(prev_root : leaf_hash)
 
 Every proof returns `payload_json`, the exact bytes `payload_hash` was computed over. Check that it hashes to `payload_hash` and that its `record_hash` (or `content_hash`) is the SHA-256 of your content. That ties the proof to *your content*, not just to some leaf. The SDK's `InclusionProof.verify(record_hash=...)` runs all four steps.
 
-If any historical entry is tampered with, all subsequent hashes become invalid. Proofs can be verified offline — no server trust required. The chain is append-only: nothing is ever deleted or compacted.
+If any historical entry is tampered with, all subsequent hashes become invalid. The chain is append-only: nothing is ever deleted or compacted.
+
+**What a proof shows.** A proof is the server's own `prev_root` plus the leaf. Checking it (offline, with no API key) shows that Etch's records agree: your content, the payload, the leaf and the root all fit together. It does not show that Etch hasn't rewritten its chain, because Etch publishes no root anywhere else yet. To rely on a proof against Etch itself, keep the `mmr_root` you were given and compare it with later answers.
 
 ---
 
@@ -247,7 +248,7 @@ chain = AuditChain()
 entry = chain.append("content_proof", {"content_hash": "a3f1..."})
 
 proof = chain.generate_proof(entry.leaf_index)
-assert verify_inclusion_proof(proof)  # offline verification
+assert verify_inclusion_proof(proof)  # recomputes the hashes; see "What a proof shows"
 ```
 
 ## Python SDK

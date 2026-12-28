@@ -112,21 +112,21 @@ export default function Home() {
           body="The PDF is hashed and signed entirely in your browser. Only the hash reaches Etch."
         />
         <Feature
-          title="Independently verifiable"
-          body="Anyone with the receipt can audit the chain offline — no Etch account, no API key required."
+          title="Checkable by anyone"
+          body="Anyone with the receipt can check that Etch's records agree — no Etch account, no API key required."
         />
         <Feature
           title="Passkey-signed"
-          body="Pick Touch ID, Windows Hello, or a YubiKey. Hardware-backed non-repudiation out of the box."
+          body="Pick Touch ID, Windows Hello, or a YubiKey. The key holder\u2019s signature names this document and signer."
         />
       </section>
 
       <p className="mt-16 text-xs text-text-muted text-center">
-        Built on Etch — the same tamper-evident Merkle chain used by the SoR API at{" "}
+        Built on Etch — the same tamper-evident hash chain used by the SoR API at{" "}
         <a href="https://etch.locker" className="hover:underline">
           etch.locker
         </a>
-        . ESIGN / UETA compatible. eIDAS "Advanced" when using Passkey mode.
+        .
       </p>
     </div>
   );

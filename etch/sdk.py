@@ -83,7 +83,7 @@ class InclusionProof:
     payload_json: str | None = None
 
     def verify(self, record_hash: str | None = None) -> bool:
-        """Check the proof offline, without trusting Etch.
+        """Check the proof offline: shows Etch's records agree, not that Etch never rewrote its chain.
 
         Recomputes leaf_hash and mmr_root, and checks that payload_json is the preimage of payload_hash.
         With ``record_hash`` (SHA-256 hex of your content), also checks the proof is about that content.

@@ -4,10 +4,10 @@ Etch C2PA Compatibility Layer
 Bridges C2PA (Coalition for Content Provenance and Authenticity) manifests
 to the Etch tamper-evident chain. Provides dual-layer provenance:
   - C2PA manifest structure (industry standard, PKI-based)
-  - Etch inclusion proof (hash chain, offline-verifiable, no PKI required)
+  - Etch inclusion proof (hash chain, checkable offline, no PKI required;
+    shows Etch's records agree, as Etch publishes no root elsewhere)
 
-Together they satisfy EU AI Act Article 50 requirements for "robust" and
-"independently verifiable" content provenance.
+Meant for EU AI Act provenance work; it makes no claim to meet any requirement.
 
 Endpoints:
     POST /v1/c2pa/manifest           - Register a C2PA manifest on the chain
@@ -169,7 +169,7 @@ async def register_manifest(body: C2PAManifestRequest) -> C2PAManifestReceipt:
     """
     Register a C2PA-structured manifest on the Etch tamper-evident chain.
 
-    The manifest is hashed deterministically and committed to the Merkle chain.
+    The manifest is hashed deterministically and committed to the hash chain.
     Returns a receipt with an embedded inclusion proof that can be verified offline
     by any party — no Etch server or C2PA PKI required.
 

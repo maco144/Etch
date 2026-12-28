@@ -1,4 +1,4 @@
-"""Etch — System of Record provenance on a tamper-evident Merkle chain."""
+"""Etch — System of Record provenance on a tamper-evident hash chain."""
 
 from .chain import (
     AuditChain,
