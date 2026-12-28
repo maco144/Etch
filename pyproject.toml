@@ -62,6 +62,7 @@ all = ["etch-provenance[postgres,qr,mcp,dev]"]
 etch-assent-mcp = "etch.assent_mcp:main"
 etch-approvers = "etch.enroll:main"
 etch-billing = "etch.plans:main"
+etch-assent-receipt = "etch.receipt:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["etch"]

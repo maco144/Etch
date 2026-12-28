@@ -208,6 +208,13 @@ etch-approvers confirm <invite id> <code>
 
 Then pass `approver="dana@example.com"` to `request_signature`. `fetch_signed` refuses the document unless Dana's passkey signed it. The list lives in `approvers.json` under `ETCH_ASSENT_HOME`; keep it where the agents being approved can't write.
 
+**To show the approval to someone else,** export a receipt once it is signed. It holds the signed PDF, every event with its inclusion proof, and Dana's public key, and `verify` checks it with networking off: the PDF is the finalized one, each event recomputes to its entry on Etch's chain, and Dana's passkey signed this document's id and hash. That shows the file and Etch's records agree. Etch publishes no root elsewhere, so only a chain root you saved separately at the time (`--root`) rules out a rewritten chain. The file contains the PDF in the clear and is written 0600.
+
+```bash
+etch-assent-receipt export <document_id>            # writes ./<document_id>.receipt.json
+etch-assent-receipt verify <document_id>.receipt.json [--root <saved root>]
+```
+
 Set `ETCH_ASSENT_BASE_URL` (default `https://assent.to`) to change the link host, or `ETCH_ASSENT_API_URL` to send API calls somewhere else, such as a local server. Request keys and signed PDFs live under `ETCH_ASSENT_HOME` (default `~/.etch/assent`), so `fetch_signed` only works on the machine that sent the request.
 
 ### Glyph — shortcodes, sigils, and the public resolver
