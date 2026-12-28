@@ -6,8 +6,8 @@ import { pathFor } from "../lib/routing";
 const MAX_BYTES = 10 * 1024 * 1024;
 
 /**
- * Landing page: one big drop zone. Copy matches the Etch marketing site's
- * voice ("permanent proof of agreement — no vendor to trust").
+ * Landing page: one big drop zone. Copy says what a receipt shows: that
+ * Etch's records agree, not that Etch can't have rewritten them.
  */
 export default function Home() {
   const navigate = useNavigate();
@@ -39,11 +39,11 @@ export default function Home() {
         <h1 className="text-4xl sm:text-5xl font-bold tracking-tight mb-4">
           Permanent proof of agreement.
           <br />
-          <span className="text-text-dim">No vendor to trust.</span>
+          <span className="text-text-dim">Your PDF stays on your device.</span>
         </h1>
         <p className="text-text-dim max-w-xl mx-auto">
-          Drop a PDF. Sign it in your browser. Get a receipt anyone can verify,
-          forever — even if we disappear. Your document never leaves your device.
+          Drop a PDF. Sign it in your browser. Get a receipt anyone can recompute
+          offline, which checks that Etch's records agree.
         </p>
       </div>
 

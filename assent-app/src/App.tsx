@@ -46,7 +46,7 @@ export default function App() {
       <footer className="border-t border-border mt-16">
         <div className="max-w-6xl mx-auto px-6 py-8 flex flex-col sm:flex-row justify-between gap-4 text-xs text-text-muted">
           <div>
-            Etch Assent — permanent proof of agreement. No vendor to trust.
+            Etch Assent — signing receipts on Etch's hash chain.
           </div>
           <div className="flex gap-4">
             <span>Client-side only</span>

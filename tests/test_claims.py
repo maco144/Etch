@@ -15,7 +15,9 @@ FORBIDDEN = {
     "e-signature statute or signature level": re.compile(r"\b(ESIGN|UETA|eIDAS)\b", re.IGNORECASE),
     "the chain is not a Merkle tree or MMR": re.compile(r"Merkle (Mountain|chain|MMR)|\bMMR\b"),
     "a proof only shows Etch's records agree": re.compile(
-        r"without (talking to|trusting|contacting) (Etch|us)\b|vendor shutdown|no server trust", re.IGNORECASE
+        r"without (talking to|trusting|contacting) (Etch|us)\b|vendor shutdown|no server trust"
+        r"|even if we disappear|no vendor to trust|verifiable by anyone,? forever",
+        re.IGNORECASE,
     ),
 }
 
