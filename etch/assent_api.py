@@ -13,7 +13,7 @@ mirrors the key read surfaces for ``assent/public`` only:
     POST /v1/assent/stamp                      — append an assent.event record
     GET  /v1/assent/chain/{document_id}         — event chain for a document
     GET  /v1/assent/records/{record_id}         — single receipt
-    GET  /v1/assent/records/{record_id}/proof   — offline-verifiable proof
+    GET  /v1/assent/records/{record_id}/proof   — inclusion proof
     GET  /v1/assent/verify?hash={sha256_hex}    — find events by document hash
 
 Rate limit: 20 writes per IP per hour (in-memory sliding window).
@@ -244,9 +244,9 @@ class AssentVerifyResponse(BaseModel):
 
 
 class AssentInclusionProof(BaseModel):
-    """Offline-verifiable inclusion proof. Any party can reconstruct the
-    leaf_hash and mmr_root from the published fields, without ever talking
-    to Etch. Mirrors ``/v1/records/{id}/proof`` but pinned to the public
+    """Inclusion proof. Any party can recompute leaf_hash and mmr_root from
+    the published fields offline, which shows Etch's records agree (Etch
+    publishes no root elsewhere, so not that it never rewrote them). Mirrors ``/v1/records/{id}/proof`` but pinned to the public
     assent namespace and anonymous."""
 
     object: str = "inclusion_proof"
@@ -591,9 +591,9 @@ async def get_assent_record(record_id: str) -> AssentReceipt:
     summary="Self-contained inclusion proof for a public assent record",
 )
 async def get_assent_proof(record_id: str) -> AssentInclusionProof:
-    """Return an offline-verifiable inclusion proof. The caller can reconstruct
-    ``leaf_hash`` and ``mmr_root`` locally without ever talking to Etch — see
-    ``verification_steps`` for the formula."""
+    """Return an inclusion proof. The caller can recompute ``leaf_hash`` and
+    ``mmr_root`` locally — see ``verification_steps`` — which shows Etch's
+    records agree."""
     try:
         async with get_session() as session:
             result = await session.execute(

@@ -1,7 +1,7 @@
 # assent-app — Etch Assent frontend
 
 React SPA for [Etch Assent](../docs/ETCH_ASSENT_SPEC.md): client-side PDF signing
-with a public, offline-verifiable provenance chain. The PDF is parsed, signed,
+with a provenance chain anyone holding the receipt can check against Etch's records. The PDF is parsed, signed,
 and flattened entirely in the browser — the server sees hashes, event metadata,
 and (for send-to-sign) ciphertext it has no key for.
 

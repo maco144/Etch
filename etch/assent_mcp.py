@@ -143,9 +143,10 @@ async def signature_status(document_id: str) -> dict[str, Any]:
     description=(
         "Download the signed PDF for a finalized request, decrypt it locally, and save it only if its SHA-256 equals "
         "the `finalized` hash on the chain. Returns the saved `path`, the hash, signing times, and an inclusion "
-        "proof checked locally: `proof.verified` true means the chain commits to exactly this PDF, and "
-        "`signer_on_chain` on each signature means it commits to those signer details as typed, both provable "
-        "without trusting Etch. Only works for requests sent from this machine, since the key is stored here. "
+        "proof checked locally: `proof.verified` true means Etch's chain, as Etch returned it, commits to exactly "
+        "this PDF, and `signer_on_chain` on each signature means it commits to those signer details as typed. "
+        "That shows Etch's records agree; Etch publishes no root elsewhere, so it can't rule out a rewritten "
+        "chain. Only works for requests sent from this machine, since the key is stored here. "
         "`approved_by` names the registered approver whose passkey signed, or is null if the request didn't "
         "require one. Errors if the request is not finalized yet, or if a required approver didn't sign."
     ),

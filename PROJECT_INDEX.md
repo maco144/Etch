@@ -8,7 +8,7 @@ Generated: 2026-11-08
 etch/
 ├── etch/
 │   ├── __init__.py          # Exports: AuditChain, ChainEntry, InclusionProof, verify_inclusion_proof, EtchClient
-│   ├── chain.py             # Core MMR audit chain (hash chain, proofs, payload binding, verification)
+│   ├── chain.py             # Core audit hash chain (proofs, payload binding, verification)
 │   ├── chain_manager.py     # Namespace-isolated chain manager (per-tenant chains)
 │   ├── models.py            # SQLAlchemy ORM: ProofRecord, Namespace, ApiKey, RecordEntry
 │   ├── db.py                # Async DB session (PostgreSQL or SQLite fallback)
@@ -189,10 +189,10 @@ read-only and registers nothing.
 
 ## Core Modules
 
-### chain.py — MMR Audit Chain
+### chain.py — Audit Hash Chain
 - `AuditChain` — Thread-safe in-memory chain with persist hooks
 - `ChainEntry` — Dataclass: leaf_index, leaf_hash, mmr_root, payload_hash, payload_json, action_type, timestamps
-- `InclusionProof` — Offline-verifiable proof (no server trust needed)
+- `InclusionProof` — Proof checkable offline; shows Etch's records agree (Etch publishes no root elsewhere)
 - `verify_inclusion_proof()` — Standalone verification
 - `canonical_payload()` — The exact serialization `payload_hash` is taken over; never change it
 - Assent payloads also carry `event_sha256` (signer, event type, position); see `assent_api._committed_event()`

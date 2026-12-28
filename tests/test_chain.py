@@ -1,4 +1,4 @@
-"""Tests for the MMR audit chain."""
+"""Tests for the audit hash chain."""
 import pytest
 
 from etch.chain import AuditChain, ChainEntry, InclusionProof, verify_inclusion_proof

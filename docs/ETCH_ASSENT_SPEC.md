@@ -13,7 +13,7 @@
 
 ## Overview
 
-Etch Assent is a client-side PDF signing web application powered by Etch's existing System of Records API (`/v1/records`). It captures the legal act of assent (agreement) with cryptographic provenance, without ever uploading the document to a vendor's servers.
+Etch Assent is a client-side PDF signing web application powered by Etch's existing System of Records API (`/v1/records`). It records an act of assent (agreement) with cryptographic provenance, without ever uploading the document to a vendor's servers.
 
 It is a **feature of Etch**, not a standalone product, but it is also served at a consumer-friendly domain (`assent.to`) to capture discovery traffic that would bounce off Etch's API-focused positioning.
 
@@ -42,19 +42,17 @@ It is a **feature of Etch**, not a standalone product, but it is also served at 
 
 ### Positioning
 
-> **Etch Assent — permanent proof of agreement. No vendor to trust.**
+> **Etch Assent — a record of agreement whose hashes anyone can check.**
 
-One-line pitch: *DocuSign, but the PDF never leaves your browser and the audit trail is cryptographically verifiable by anyone, forever.*
+One-line pitch: *DocuSign, but the PDF never leaves your browser and anyone with the receipt can check that Etch's records agree.*
 
 ### Wedge vs. incumbents
 
 | Capability | DocuSign | DocuSeal | **Etch Assent** |
 |---|---|---|---|
 | Document never uploaded to vendor | No | No | **Yes (E2EE in V2+)** |
-| Audit trail independently verifiable offline | No | No | **Yes (Etch Merkle chain)** |
+| Receipt hashes checkable offline (shows Etch's records agree) | No | No | **Yes (Etch hash chain)** |
 | Passkey / WebAuthn signing | No | No | **Yes** |
-| Proof survives vendor shutdown | No | No | **Yes (offline-verifiable)** |
-| Qualified eIDAS (EU) | Yes | Yes | No — **do not compete here** |
 | Free for individuals | Limited (3/mo) | Yes | **Yes (unlimited self-sign)** |
 
 We do not match full DocuSign/DocuSeal feature breadth (templates, CRM integrations, bulk send). We own a trust-architecture axis neither structurally competes on.
@@ -310,7 +308,7 @@ pinning, event-index enforcement) lives in one place.
 | `POST /v1/assent/stamp` | Emit one event; returns an `assent.receipt` |
 | `GET /v1/assent/chain/{document_id}` | Full chain for a document, with `chain_intact` |
 | `GET /v1/assent/records/{record_id}` | A single receipt |
-| `GET /v1/assent/records/{record_id}/proof` | Offline-verifiable inclusion proof |
+| `GET /v1/assent/records/{record_id}/proof` | Inclusion proof (checks that Etch's records agree) |
 | `GET /v1/assent/verify?hash={sha256}` | Find events by document hash (recipient side) |
 
 ### Encrypted document store — `etch/assent_docs_api.py`
@@ -565,7 +563,7 @@ Provenance chain (Etch)
 
 ### Non-goals
 
-- Do not show raw Merkle roots, leaf indexes, or hashes in the default view
+- Do not show raw chain roots, leaf indexes, or hashes in the default view
 - Do not use the word "blockchain"
 - Do not require the user to understand cryptography to trust the result
 
@@ -585,16 +583,18 @@ If the user uploads a PDF to verify and its hash doesn't match any record's `doc
 
 ## Legal Positioning
 
-**Claim:**
-- ESIGN/UETA (US) compliant — all signature modes
-- eIDAS "Advanced" — passkey mode only
-- Tamper-evident audit trail via Etch Merkle chain
-- Independently verifiable offline (any party can audit via Etch SDK without API access)
+Counsel has not reviewed Assent. Until they have, pages and docs make **no** legal claim:
+no e-signature statute, no signature level, no "legally binding", no compliance label.
 
-**Do not claim:**
-- eIDAS "Qualified" — requires certified TSP, DocuSeal/Adobe's regulatory moat; orthogonal to our pitch
-- "Legally binding in all jurisdictions" — jurisdictional claims require counsel review
-- HIPAA compliance (V1) — requires BAA + enterprise features; defer to V3+
+**What we say instead:**
+- The PDF never leaves the browser; Etch sees hashes, event metadata and ciphertext
+- Each event goes on Etch's hash chain; changing an old event breaks every root after it
+- Anyone with the receipt can check that Etch's records agree, offline and without an API key.
+  This does not prove Etch hasn't rewritten its chain: Etch publishes no root outside itself yet
+- A passkey signature shows the holder of that key approved this document under this name.
+  It doesn't prove who the holder is
+
+`tests/test_claims.py` keeps the statute names out of the repo's pages and docs.
 
 ---
 

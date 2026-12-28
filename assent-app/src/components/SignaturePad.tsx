@@ -88,8 +88,8 @@ export default function SignaturePad({ onSubmit, onCancel }: Props) {
         <div>
           <div className="text-sm font-medium">Draw your signature</div>
           <div className="text-xs text-text-muted">
-            Signs using ESIGN/UETA "drawn" mode. For cryptographic non-repudiation,
-            cancel and choose Passkey instead.
+            A drawn signature is a picture of your mark. For a signature anyone can
+            check against a key, cancel and choose Passkey instead.
           </div>
         </div>
         <button

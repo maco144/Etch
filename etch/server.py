@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Etch",
-    description="System of Record provenance on a tamper-evident Merkle chain",
+    description="System of Record provenance on a tamper-evident hash chain",
     version=__version__,
     lifespan=lifespan,
 )

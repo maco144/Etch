@@ -2,7 +2,7 @@
 
 ## What is Etch?
 
-Content provenance on a tamper-evident Merkle chain. Register, verify, and prove content existed at a point in time. Privacy-preserving (content never stored, only SHA-256 hashes).
+Content provenance on a tamper-evident hash chain. Register, verify, and prove content existed at a point in time. Privacy-preserving (content never stored, only SHA-256 hashes).
 
 ## Quick Reference
 
@@ -23,11 +23,11 @@ ruff check etch/ tests/
 
 ## Architecture
 
-- **chain.py** — Core: MMR hash chain (`AuditChain`), inclusion proofs, offline verification
+- **chain.py** — Core: linear hash chain (`AuditChain`; the `mmr_root` name is historical), inclusion proofs, offline checks
 - **chain_manager.py** — Namespace-isolated chain manager (per-tenant chains for SoR API)
 - **api.py** — FastAPI router at `/v1/proof/*` (legacy: register, verify, lookup, batch, stats)
 - **records_api.py** — FastAPI router at `/v1/records/*` (SoR API, namespace-isolated, API key auth)
-- **c2pa.py** — FastAPI router at `/v1/c2pa/*` (C2PA manifest bridge for EU AI Act compliance)
+- **c2pa.py** — FastAPI router at `/v1/c2pa/*` (C2PA manifest bridge, for EU AI Act provenance work; no compliance claim)
 - **assent_api.py** — FastAPI router at `/v1/assent/*` (anonymous PDF-signer event chain)
 - **assent_docs_api.py** — FastAPI router at `/v1/assent/document/*` (E2EE ciphertext store)
 - **assent_agent.py / assent_mcp.py** — Assent sender for agents (text→PDF, local E2EE, sign link) + stdio MCP server `etch-assent-mcp`

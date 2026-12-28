@@ -2,7 +2,7 @@
 //   draw:     capture a trace on a canvas → PNG data URL
 //   webauthn: sign a statement naming the PDF and signer with a passkey (Touch ID etc.)
 //
-// Drawn signatures are good enough for ESIGN/UETA. A passkey adds a signature
+// A drawn signature is only a picture of a mark. A passkey adds a signature
 // anyone can check: the holder of that key approved this document under this
 // name. It doesn't prove who the holder is.
 

@@ -39,7 +39,7 @@ If all five conditions hold, the advertiser has cryptographic proof that:
 
 - **Both parties signed.** The venue cannot later claim the screen never ran the creative; the player cannot fabricate plays the venue refused to countersign.
 - **The play happened at or before `played_at`.** The Etch chain timestamp is a server-attested upper bound, so a player lying about its local clock is bounded by when the receipt actually reached the chain.
-- **The chain has not been tampered with.** Etch's MMR is append-only; a forged or backdated receipt would not match the trusted namespace root.
+- **The chain has not been tampered with.** Etch's hash chain is append-only; a forged or backdated receipt would not match the trusted namespace root.
 
 Step 4 is what closes the protocol against single-party forgery. Without an independently-trusted root, an attacker who controls both the bundle and its `etch_proof` block could fabricate an internally-consistent proof pointing at a nonexistent leaf. With a trusted root, no such forgery passes. **A verifier that skips step 4 is doing partial verification and should warn loudly.**
 
@@ -171,7 +171,7 @@ If countersigning fails (network, venue offline, venue refuses), the receipt is 
 
 ### Batching
 
-Each playback produces one receipt. Receipts are anchored in Etch one-at-a-time **or** in micro-batches of N (default: 1; configurable up to 100). Batching is an SDK detail — the spec describes one receipt per play, but a batched submitter can collect N receipts and submit them as N consecutive `POST /v1/records` calls within one HTTP keep-alive session. Each receipt still gets its own MMR leaf and its own inclusion proof. We do **not** define a Merkle-of-Merkles batch leaf in v0; it adds verifier complexity for marginal throughput gain at the volumes a single screen produces.
+Each playback produces one receipt. Receipts are anchored in Etch one-at-a-time **or** in micro-batches of N (default: 1; configurable up to 100). Batching is an SDK detail — the spec describes one receipt per play, but a batched submitter can collect N receipts and submit them as N consecutive `POST /v1/records` calls within one HTTP keep-alive session. Each receipt still gets its own chain leaf and its own inclusion proof. We do **not** define a Merkle-of-Merkles batch leaf in v0; it adds verifier complexity for marginal throughput gain at the volumes a single screen produces.
 
 ## Etch namespace model
 
@@ -194,7 +194,7 @@ The verifier runs five steps. Step 4 is the only one that requires a trusted roo
 1. Resolve `player_sig.key_id` and `venue_countersig.key_id` against the manifest. If either is unknown, **fail**.
 2. Verify both ed25519 signatures over the canonical receipt body. If either fails, **fail**.
 3. Recompute `bundle_hash` (SHA-256 over body + both sigs) and confirm it equals `etch_proof.record_hash`. If not, **fail**.
-4. Verify the Etch MMR inclusion proof: `payload_hash = SHA256(payload_json)` byte for byte, `payload_json` names the `bundle_hash` from step 3 as its `record_hash`, the leaf hash and `mmr_root` are consistent (`leaf_hash = SHA256(prev_root : 'record_commit' : payload_hash : timestamp)` and `mmr_root = SHA256(prev_root : leaf_hash)`), AND `mmr_root` matches the trusted namespace root from (3) above. If any sub-check fails, **fail**. A proof with no `payload_json` **fails**: `etch_proof.record_hash` is not committed to by the leaf, so without the payload a genuine proof for one receipt could be re-pointed at any other bundle. `GET /v1/dooh/receipts` returns `payload_json` for every anchored bundle.
+4. Verify the Etch inclusion proof: `payload_hash = SHA256(payload_json)` byte for byte, `payload_json` names the `bundle_hash` from step 3 as its `record_hash`, the leaf hash and `mmr_root` are consistent (`leaf_hash = SHA256(prev_root : 'record_commit' : payload_hash : timestamp)` and `mmr_root = SHA256(prev_root : leaf_hash)`), AND `mmr_root` matches the trusted namespace root from (3) above. If any sub-check fails, **fail**. A proof with no `payload_json` **fails**: `etch_proof.record_hash` is not committed to by the leaf, so without the payload a genuine proof for one receipt could be re-pointed at any other bundle. `GET /v1/dooh/receipts` returns `payload_json` for every anchored bundle.
 5. Confirm `etch_proof.timestamp` is at or after `played_at`. If the clock claim is later than the chain anchor, **fail**.
 
 If the trusted root from (3) is not provided, the verifier still runs steps 1, 2, 3, 5 and the internal-consistency portion of step 4 — but it must surface a warning that the proof has not been bound to a known chain. The SDK's `verify_bundle()` does exactly this: returns `ok=True` with a warning when `trusted_root` is None, but `ok=False` if it is provided and doesn't match.
@@ -248,7 +248,7 @@ The Week-2 engineering deliverables (SDK + reference player + verifier endpoint 
 
 ## References
 
-- Etch repo: `~/etch/` — `etch/chain.py` (MMR), `etch/records_api.py` (namespace API), `etch/c2pa.py` (compliance bridge)
+- Etch repo: `~/etch/` — `etch/chain.py` (hash chain), `etch/records_api.py` (namespace API), `etch/c2pa.py` (compliance bridge)
 - Strategy doc: `~/codec/strategy/dooh_etch_2026-04-27.md`
 - JCS: RFC 8785 — JSON Canonicalization Scheme
 - ed25519: RFC 8032

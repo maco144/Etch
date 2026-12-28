@@ -1,7 +1,7 @@
 """
 Etch — Content Provenance API
 
-Timestamps content on a tamper-evident Merkle chain, creating proof receipts
+Timestamps content on a tamper-evident hash chain, creating proof receipts
 that prove content existed at a specific point in time.
 
 Endpoints:
@@ -14,8 +14,8 @@ Endpoints:
 
 Design:
   - Content is NEVER stored — only SHA-256(content) is logged (privacy-preserving).
-  - proof_id is the MMR leaf_index (integer, monotonically increasing, globally unique).
-  - Chain integrity can be independently verified by any party using the inclusion proof.
+  - proof_id is the chain leaf_index (integer, monotonically increasing, globally unique).
+  - Any party can recompute the inclusion proof's hashes; that shows Etch's records agree.
 """
 from __future__ import annotations
 
@@ -64,13 +64,13 @@ class ProofRequest(BaseModel):
 
 
 class ProofReceipt(BaseModel):
-    proof_id: int = Field(description="MMR leaf index — unique, monotonically increasing")
+    proof_id: int = Field(description="Chain leaf index — unique, monotonically increasing")
     content_hash: str = Field(description="SHA-256 hex of the registered content")
     label: str | None
     owner: str | None
     timestamp: float = Field(description="Unix timestamp (seconds, UTC)")
     leaf_hash: str = Field(description="SHA-256 commitment: hash(prev_root:action:payload_hash:ts)")
-    mmr_root: str = Field(description="MMR root after this leaf was appended")
+    mmr_root: str = Field(description="Chain root after this leaf was appended")
     chain_depth: int = Field(description="Total leaves in the chain at registration time")
 
 
@@ -151,7 +151,7 @@ async def _persist_to_db(entry, content_hash: str, label: str | None, owner: str
 @router.post("", summary="Register content and get a tamper-evident proof receipt")
 async def register_proof(body: ProofRequest) -> ProofReceipt:
     """
-    Submit content (or its SHA-256 hash) to be timestamped on the Merkle chain.
+    Submit content (or its SHA-256 hash) to be timestamped on the hash chain.
 
     The raw content is never stored — only its SHA-256 hash. Returns a receipt with
     the proof_id, cryptographic commitments, and timestamp.
