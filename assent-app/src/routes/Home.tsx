@@ -117,7 +117,7 @@ export default function Home() {
         />
         <Feature
           title="Passkey-signed"
-          body="Pick Touch ID, Windows Hello, or a YubiKey. The key holder\u2019s signature names this document and signer."
+          body="Pick Touch ID, Windows Hello, or a YubiKey. The key holder’s signature names this document and signer."
         />
       </section>
 
