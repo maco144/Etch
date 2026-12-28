@@ -91,7 +91,8 @@ export default function Send() {
         <p className="text-text-dim max-w-xl mx-auto">
           Encrypted in your browser with AES-256-GCM. Etch stores the ciphertext;
           the decryption key travels only in the URL fragment, which browsers
-          never send to servers. Even we can't read it.
+          never send to servers. Even we can't read it. The ciphertext is deleted
+          30 days after upload; the signing receipts on the chain stay.
         </p>
       </div>
 
@@ -201,7 +202,8 @@ function ReadyPanel({
         <div className="chip-success inline-block mb-2">Ready to share</div>
         <div className="text-sm text-text-dim">
           <span className="font-medium text-text">{state.filename}</span> is encrypted and
-          stored. Send this link to whoever needs to sign:
+          stored for 30 days. Send this link to whoever needs to sign, and download the
+          signed copy before then:
         </div>
       </div>
 

@@ -11,6 +11,7 @@ import importlib
 import json
 import os
 import stat
+import time
 from datetime import UTC
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -345,6 +346,17 @@ class TestFetchSigned:
         assert out["proof"]["verified"]
         assert out["proof"]["payload_names_this_document"]
         assert "not verified" in out["signer_identity"]
+
+    async def test_expired_document_keeps_its_chain(self, http):
+        from etch.assent_expire import expire_documents
+        client, _ = http
+        req = await _send(client, text="x")
+        await _recipient(client, req)
+        assert expire_documents(now=time.time() + 31 * 86400) == [req.document_id]
+        st = await _status(client, req.document_id)
+        assert st["state"] == "finalized" and st["chain_intact"]
+        with pytest.raises(agent.AssentError, match="30 days after upload"):
+            await _fetch(client, req.document_id)
 
     async def test_signer_is_checked_against_the_chain(self, http):
         client, _ = http

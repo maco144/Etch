@@ -212,7 +212,7 @@ export async function downloadDocument(documentId: string): Promise<Uint8Array> 
   );
   if (!res.ok) {
     throw new EtchApiError(
-      res.status === 404 ? "document not found" : `download failed (${res.status})`,
+      res.status === 404 ? "document not found (documents are deleted 30 days after upload)" : `download failed (${res.status})`,
       res.status,
     );
   }

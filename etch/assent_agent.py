@@ -667,6 +667,9 @@ async def fetch_signed(
             raise AssentError(f"not signed yet (state: {status['state']}); check again with signature_status")
 
         res = await client.get(f"{api_url}/v1/assent/document/{document_id}")
+        if res.status_code == 404:
+            raise AssentError("Etch no longer holds this document: it deletes documents 30 days after upload. "
+                              "Ask the signer for the PDF their browser downloaded.")
         if res.status_code != 200:
             raise _api_error(res, "download")
         pdf = decrypt(res.content, b64url_decode(req.key))

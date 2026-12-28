@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
+  write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
+
 - **Code approval replay page** (`site/approval/code`, https://etch.locker/approval/code/). Steps through a recorded run of
   the code demo, and says who approved any version of the program a visitor types in.
 - **PLC code approval demo** (`examples/code_approval`). An agent changes a PLC program in git, a person signs for the

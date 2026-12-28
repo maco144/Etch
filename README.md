@@ -169,7 +169,7 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 | `GET` | `/v1/assent/records/{record_id}` | Single receipt |
 | `GET` | `/v1/assent/records/{record_id}/proof` | Public inclusion proof |
 | `GET` | `/v1/assent/verify?hash={sha256}` | Find events by document hash |
-| `POST`/`GET`/`PUT`/`HEAD` | `/v1/assent/document[/{doc_id}]` | Opaque ciphertext store (10 uploads/hr per IP, 15 MB) |
+| `POST`/`GET`/`PUT`/`HEAD` | `/v1/assent/document[/{doc_id}]` | Opaque ciphertext store (10 uploads/hr per IP, 15 MB, deleted 30 days after upload) |
 
 Product + protocol spec: [`docs/ETCH_ASSENT_SPEC.md`](docs/ETCH_ASSENT_SPEC.md). Frontend lives in [`assent-app/`](assent-app/) and builds to `site/assent/`.
 
