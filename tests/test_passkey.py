@@ -185,6 +185,29 @@ class TestStampAndFetch:
         hashed = await client.post("/v1/assent/email-hash", json={"email": "ZOE@example.com"})
         assert hashed.json()["email_hash"] == res.json()["signer"]["email_hash"]
 
+    async def test_an_old_statement_without_email_cannot_vouch_for_a_new_one(self, http):  # noqa: F811
+        client, _ = http
+        req, event = await self._signed(client)
+        stmt = {"type": "etch-assent-passkey/1", "document_id": req.document_id,
+                "document_hash": req.document_hash, "name": "Zoë Ruiz", "email": None}
+        event = sign_event({**event, "signer": {**event["signer"], "email": "ceo@example.com"}}, statement=stmt)
+        res = await client.post("/v1/assent/stamp", json=event)
+        assert res.status_code == 422 and "reload" in res.json()["detail"]
+
+    @pytest.mark.parametrize("email", [["a@b.co"], "x" * 321])
+    async def test_an_email_that_is_not_one_is_refused(self, http, email):  # noqa: F811
+        client, _ = http
+        _, event = await self._signed(client)
+        event["signer"]["email"] = email
+        assert (await client.post("/v1/assent/stamp", json=event)).status_code == 422
+
+    async def test_email_hash_lookups_are_slow_to_guess_with(self, http):  # noqa: F811
+        from etch.assent_api import EMAIL_HASHES_PER_WINDOW
+        client, _ = http
+        codes = [(await client.post("/v1/assent/email-hash", json={"email": f"{i}@x.co"})).status_code
+                 for i in range(EMAIL_HASHES_PER_WINDOW + 1)]
+        assert codes == [200] * EMAIL_HASHES_PER_WINDOW + [429]
+
     @pytest.mark.parametrize("statement", ["plain-email", "client-hash"])
     async def test_a_plain_email_or_a_clients_own_hash_never_reaches_the_chain(self, http, statement):  # noqa: F811
         client, _ = http

@@ -708,7 +708,9 @@ async def fetch_signed(
                                   "Do not rely on this signature.")
             signature["signer_on_chain"] = bool(on_chain)
             signature["passkey"] = _passkey_summary(event)
-        email_hash = await _email_hash(client, api_url, req.approver_email) if req.approver_email else None
+        # Only events stamped since emails were hashed need Etch's hash; older ones carry the email itself.
+        hashed = any("email_hash" in (by_id[s["record_id"]].get("signer") or {}) for s in status["signatures"])
+        email_hash = await _email_hash(client, api_url, req.approver_email) if req.approver_email and hashed else None
         approved_by = _approval(req, [by_id[s["record_id"]] for s in status["signatures"]], email_hash)
     finally:
         if owns:

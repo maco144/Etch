@@ -24,8 +24,9 @@ export default function Privacy() {
             passkey), and for a passkey its public key and signature;
           </li>
           <li>
-            a <strong className="text-text">salted hash of your email</strong>, not the email itself. The salt is
-            held only by Etch, so the hash can&apos;t be turned back into your email by anyone reading the chain.
+            a <strong className="text-text">salted hash of your email</strong>, not the email itself. Only Etch
+            holds the salt, so the chain alone doesn&apos;t reveal your email. Someone who already suspects your
+            address could still ask Etch to hash it and compare; Etch limits how often anyone can ask.
           </li>
         </ul>
         <p>Leave the name and email blank to sign anonymously.</p>

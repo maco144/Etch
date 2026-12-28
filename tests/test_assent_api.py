@@ -53,13 +53,14 @@ def _make_app():
 async def http():
     app, engine, originals = _make_app()
 
-    from etch.assent_api import _followon_limiter, _limiter, ensure_assent_namespace
+    from etch.assent_api import _email_hash_limiter, _followon_limiter, _limiter, ensure_assent_namespace
     from etch.models import Base
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await ensure_assent_namespace()
     _limiter.reset()
     _followon_limiter.reset()
+    _email_hash_limiter.reset()
 
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")

@@ -45,7 +45,7 @@ from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_p
 from .chain_manager import get_chain_manager
 from .db import get_session
 from .models import Namespace, RecordEntry, generate_record_id
-from .passkey import PasskeyError, verify_passkey
+from .passkey import STATEMENT_TYPE, PasskeyError, statement_type, verify_passkey
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +147,8 @@ class _SlidingWindowLimiter:
 
 _limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, NEW_DOCUMENTS_PER_WINDOW)
 _followon_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, FOLLOW_ON_EVENTS_PER_WINDOW)
+EMAIL_HASHES_PER_WINDOW = NEW_DOCUMENTS_PER_WINDOW
+_email_hash_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, EMAIL_HASHES_PER_WINDOW)
 
 
 def _client_ip(request: Request) -> str:
@@ -449,8 +451,17 @@ def _hash_signer_email(signer: dict[str, Any]) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="send signer.email; Etch stores only its salted hash")
     signer = dict(signer)
     email = signer.pop("email", None)
-    if email:
-        signer["email_hash"] = _email_hash_or_503(str(email))
+    if email is None:
+        return signer
+    if not isinstance(email, str) or len(email) > 320:
+        raise HTTPException(status_code=422, detail="signer.email must be a string of at most 320 characters")
+    if not email.strip():
+        return signer
+    # A /1 statement says nothing about this email, so its signature must not be stored next to the email's hash.
+    # Tabs opened before /2 shipped send one: tell them to reload rather than call it a bad signature.
+    if statement_type(signer.get("passkey")) not in (None, STATEMENT_TYPE):
+        raise HTTPException(status_code=422, detail="this page is out of date: reload it and sign again")
+    signer["email_hash"] = _email_hash_or_503(email)
     return signer
 
 
@@ -491,8 +502,13 @@ async def _claim_for(owner: str, document_id: str) -> None:
 @assent_router.post("/v1/assent/email-hash", summary="The salted hash Etch stores for an email (anonymous)")
 async def get_email_hash(body: EmailHashRequest, request: Request) -> EmailHashResponse:
     """What a new event stores in place of this email. A passkey statement names this hash, never the email,
-    and a sender uses it to recognise their approver's signature. Counts against the follow-on event limit."""
-    _check_rate(request, starts_document=False)
+    and a sender uses it to recognise their approver's signature.
+
+    Anyone can ask, so this is a guessing oracle for the hashes on the chain; the tight per-IP limit (the same as
+    for new documents) is what keeps guessing slow."""
+    if not _email_hash_limiter.check(_client_ip(request)):
+        raise HTTPException(status_code=429, detail=f"Rate limit: max {EMAIL_HASHES_PER_WINDOW} email hashes per IP "
+                            "per hour", headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)})
     return EmailHashResponse(email_hash=_email_hash_or_503(body.email))
 
 

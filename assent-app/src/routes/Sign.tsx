@@ -549,6 +549,27 @@ export default function Sign() {
 
   // --- 4. Signing --------------------------------------------------------
 
+  // The email's hash is fetched while the signer types, not after they tap "sign": a network wait between
+  // the tap and WebAuthn can use up the tap, and Safari then refuses the passkey prompt.
+  const emailHashRef = useRef<{ email: string; hash: Promise<string> } | null>(null);
+  const emailHashFor = (email: string): Promise<string> => {
+    if (emailHashRef.current?.email !== email) {
+      const hash = fetchEmailHash(email);
+      hash.catch(() => {
+        if (emailHashRef.current?.hash === hash) emailHashRef.current = null; // ask again next time
+      });
+      emailHashRef.current = { email, hash };
+    }
+    return emailHashRef.current.hash;
+  };
+  const typedEmail = stage.step === "placing" ? stage.signer.email : "";
+  useEffect(() => {
+    if (!typedEmail.trim()) return;
+    const timer = setTimeout(() => void emailHashFor(typedEmail).catch(() => {}), 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedEmail]);
+
   const signerLabel = () =>
     stage.signer.email || stage.signer.name || "Anonymous signer";
 
@@ -580,7 +601,7 @@ export default function Sign() {
     setBusyMsg("Waiting for your authenticator…");
     try {
       // The statement is public forever, so it names the hash Etch will store, never the email.
-      const emailHash = stage.signer.email ? await fetchEmailHash(stage.signer.email) : undefined;
+      const emailHash = stage.signer.email ? await emailHashFor(stage.signer.email) : undefined;
       const sig = await signWithPasskey({
         statement: buildStatement({
           documentId,

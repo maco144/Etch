@@ -51,10 +51,11 @@ async def http(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
 
-    from etch.assent_api import _followon_limiter, _limiter, ensure_assent_namespace
+    from etch.assent_api import _email_hash_limiter, _followon_limiter, _limiter, ensure_assent_namespace
     await ensure_assent_namespace()
     _limiter.reset()
     _followon_limiter.reset()
+    _email_hash_limiter.reset()
 
     client = httpx.AsyncClient(transport=httpx.ASGITransport(app=server_mod.app), base_url="http://testserver")
     yield client, docs_mod
@@ -308,7 +309,8 @@ class TestSignatureStatus:
         req = await _send(client, text="x")
         await _recipient(client, req)
         st = await _status(client, req.document_id)
-        assert st["signatures"][0]["signer"] == {"method": "drawn", "name": "Alex", "email_hash": email_hash("a@example.com")}
+        want = {"method": "drawn", "name": "Alex", "email_hash": email_hash("a@example.com")}
+        assert st["signatures"][0]["signer"] == want
         assert st["signatures"][0]["page"] == 1
         assert st["verify_url"] == f"https://assent.to/verify/{st['finalized_record_id']}"
         assert [e["type"] for e in st["events"]] == ["uploaded", "created", "field_added", "signed", "finalized"]

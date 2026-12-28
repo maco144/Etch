@@ -1,7 +1,8 @@
 """Verify the passkey (WebAuthn) signature on an Assent event.
 
-The signer's device signs a statement naming the document, its hash, the name shown with the signature and
-the salted hash of the signer's email. Statements made before the hash (``/1``) name the email itself. Everything needed to check it travels in the event's ``signer.passkey``:
+The signer's device signs a statement naming the document, its hash, the name shown with the signature
+and the salted hash of the signer's email. Statements made before the hash (``/1``) name the email
+itself. Everything needed to check it travels in the event's ``signer.passkey``:
 
     statement            the JSON text that was signed, exactly as signed
     public_key           base64 SPKI, from when the passkey was created
@@ -50,15 +51,16 @@ def verify_passkey(event: dict[str, Any]) -> PasskeyResult:
     """Check ``event["signer"]["passkey"]`` against the event it is attached to. Raises PasskeyError."""
     signer = event.get("signer") or {}
     passkey = signer.get("passkey")
-    expected = {"document_id": event["document_id"], "document_hash": event["document_hash"], "name": signer.get("name")}
-    if _statement_type(passkey) == STATEMENT_TYPE_V1:
+    expected = {"document_id": event["document_id"], "document_hash": event["document_hash"],
+                "name": signer.get("name")}
+    if statement_type(passkey) == STATEMENT_TYPE_V1:
         expected = {"type": STATEMENT_TYPE_V1, **expected, "email": signer.get("email")}
     else:
         expected = {"type": STATEMENT_TYPE, **expected, "email_hash": signer.get("email_hash")}
     return verify_statement(passkey, expected)
 
 
-def _statement_type(passkey: Any) -> Any:
+def statement_type(passkey: Any) -> Any:
     try:
         return json.loads(passkey["statement"]).get("type")
     except (AttributeError, KeyError, TypeError, ValueError):
