@@ -63,11 +63,16 @@ STATEMENT_NOTE = "Your card statement shows Rising Sun's Square business name, n
 Record = dict[str, Any]
 
 _transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
+_warned: list[bool] = []
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 class SquareError(Exception):
     """Square refused or couldn't be reached."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class AlreadyPaid(Exception):
@@ -96,7 +101,9 @@ def settings() -> Settings | None:
     token, location, variation, key, url = needed
     site = e("ETCH_PUBLIC_URL", f"https://{PUBLIC_HOSTS[0]}").strip().rstrip("/")
     if env == "sandbox" and any(_is_public(u) for u in (url, site)):
-        logger.warning("Billing off: SQUARE_ENVIRONMENT=sandbox on the public site")
+        if not _warned:
+            _warned.append(True)
+            logger.warning("Billing off: SQUARE_ENVIRONMENT=sandbox on the public site")
         return None
     return Settings(HOSTS[env], token, location, variation, key, url, site)
 
@@ -124,7 +131,7 @@ async def _square(method: str, path: str, body: dict[str, Any] | None = None) ->
         raise SquareError(f"{method} {path}: {type(exc).__name__}") from exc
     if r.status_code >= 400:
         codes = ", ".join(str(e.get("code")) for e in data.get("errors", []))
-        raise SquareError(f"{method} {path}: {r.status_code} {codes}")
+        raise SquareError(f"{method} {path}: {r.status_code} {codes}", r.status_code)
     return data
 
 
@@ -312,11 +319,21 @@ async def sync(ns: str, payment_id: str | None = None) -> Record | None:
 # What customers do — none of it can change a plan; only sync() can, from Square
 # ---------------------------------------------------------------------------
 
-async def _close_link(record: Record) -> Record:
-    """Close an unpaid checkout page so it can't be paid later."""
+async def _close_link(ns: str, record: Record) -> Record:
+    """
+    Close an unpaid checkout page so it can't be paid later. If it was paid just before it
+    closed, *record* comes back with its pending checkout, for the caller to sync.
+    """
     pending = record.get("pending")
-    if pending:
+    if not pending:
+        return record
+    try:
         await _square("DELETE", f"/v2/online-checkout/payment-links/{pending['link_id']}")
+    except SquareError as exc:
+        if exc.status != 404:   # 404: already gone, which is what we want
+            raise
+    if await _completed_payment(ns, pending["order_id"], None):
+        return record
     return {k: v for k, v in record.items() if k != "pending"}
 
 
@@ -332,7 +349,11 @@ async def checkout(ns: str) -> str:
         pending = record.get("pending")
         if pending and time.time() - pending["asked_at"] < REUSE_SECONDS:
             return pending["url"]
-        record = await _close_link(record)
+        record = await _close_link(ns, record)
+        if record.get("pending"):   # paid in the meantime
+            if ((await _sync_locked(ns)) or {}).get("state") in LIVE:
+                raise AlreadyPaid
+            raise SquareError(f"checkout for {ns} paid but not yet placed")
         asked = time.time()
         plan = plans.PLANS[plans.PAID_PLAN]
         link = (await _square("POST", "/v2/online-checkout/payment-links", {
@@ -434,7 +455,8 @@ async def sweep() -> None:
             async with lock(ns):
                 now = await _sync_locked(ns)
                 if now and now.get("pending") and time.time() - now["pending"]["asked_at"] > LINK_DAYS * 86400:
-                    await _save(ns, await _close_link(now))
+                    closed = await _close_link(ns, now)
+                    await (_sync_locked(ns) if closed.get("pending") else _save(ns, closed))
         except Exception as exc:  # noqa: BLE001
             logger.warning("Billing: %s not checked: %s", ns, exc)
 

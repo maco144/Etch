@@ -11,12 +11,17 @@ operator (``etch-billing set-plan``). No API lets a customer set their own plan.
 """
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from .db import get_session
-from .models import AssentDocument, AssentUsage, Namespace
+from .models import AssentDocument, Namespace
+
+# An unfinished keyed document holds one approval of the allowance for this long, as Assent
+# ciphertext is deleted 30 days after upload. Without the hold, a namespace could start any
+# number of documents while its count is still 0 and finish them all.
+OPEN_DOCUMENT_HOLD = timedelta(days=30)
 
 # The one place prices and allowances live. PLACEHOLDERS until Alex sets them.
 PLANS: dict[str, dict] = {
@@ -38,9 +43,9 @@ def allowance_of(namespace: Namespace) -> int:
 
 
 async def approvals_used(session, namespace_id: str, month: str | None = None) -> int:
-    used = await session.scalar(select(AssentUsage.approvals).where(
-        AssentUsage.namespace_id == namespace_id, AssentUsage.month == (month or current_month())))
-    return used or 0
+    return await session.scalar(select(func.count()).select_from(AssentDocument).where(
+        AssentDocument.namespace_id == namespace_id,
+        AssentDocument.finalized_month == (month or current_month()))) or 0
 
 
 async def account_summary(namespace_id: str) -> dict:
@@ -55,10 +60,16 @@ async def account_summary(namespace_id: str) -> dict:
 
 
 async def has_allowance_left(namespace_id: str) -> bool:
-    """Room for one more approval this month. Documents still in flight are not reserved."""
+    """Room for one more document: approvals this month plus recent unfinished documents stay under the allowance."""
+    since = datetime.now(UTC).replace(tzinfo=None) - OPEN_DOCUMENT_HOLD
     async with get_session() as session:
         ns = await session.scalar(select(Namespace).where(Namespace.namespace_id == namespace_id))
-        return ns is not None and await approvals_used(session, namespace_id) < allowance_of(ns)
+        if ns is None:
+            return False
+        held = await session.scalar(select(func.count()).select_from(AssentDocument).where(
+            AssentDocument.namespace_id == namespace_id, AssentDocument.finalized_month.is_(None),
+            AssentDocument.created_at >= since)) or 0
+        return await approvals_used(session, namespace_id) + held < allowance_of(ns)
 
 
 async def claim_document(document_id: str, namespace_id: str) -> None:
@@ -66,20 +77,17 @@ async def claim_document(document_id: str, namespace_id: str) -> None:
         session.add(AssentDocument(document_id=document_id, namespace_id=namespace_id))
 
 
-async def count_approval(document_id: str) -> str | None:
-    """Count a finalized document against its namespace, if one started it. Returns that namespace."""
-    month = current_month()
+async def unclaim_document(document_id: str) -> None:
     async with get_session() as session:
-        ns_id = await session.scalar(select(AssentDocument.namespace_id).where(
-            AssentDocument.document_id == document_id))
-        if ns_id is None:
-            return None
-        bumped = await session.execute(update(AssentUsage).where(
-            AssentUsage.namespace_id == ns_id, AssentUsage.month == month,
-        ).values(approvals=AssentUsage.approvals + 1))
-        if not bumped.rowcount:
-            session.add(AssentUsage(namespace_id=ns_id, month=month, approvals=1))
-    return ns_id
+        await session.execute(AssentDocument.__table__.delete().where(AssentDocument.document_id == document_id))
+
+
+async def count_approval(document_id: str) -> None:
+    """A finalized document counts once, in this month, for the namespace that started it (if any)."""
+    async with get_session() as session:
+        await session.execute(update(AssentDocument).where(
+            AssentDocument.document_id == document_id, AssentDocument.finalized_month.is_(None),
+        ).values(finalized_month=current_month()))
 
 
 async def set_plan(namespace_id: str, plan: str) -> None:

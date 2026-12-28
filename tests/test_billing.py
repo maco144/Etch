@@ -247,3 +247,41 @@ async def test_an_operator_plan_survives_a_sync(http: httpx.AsyncClient, square)
     await plans.set_allowance(ns, 9999)
     await billing.sweep()
     assert (await _account(http, headers))["approvals_per_month"] == 9999
+
+
+async def test_unfinished_documents_hold_the_allowance(http: httpx.AsyncClient):
+    ns, headers = await _namespace()
+    await plans.set_allowance(ns, 2)
+    assert (await _approve(http, "doc_a", headers, finalize=False)).status_code == 200
+    assert (await _approve(http, "doc_b", headers, finalize=False)).status_code == 200
+    assert (await _approve(http, "doc_c", headers, finalize=False)).status_code == 402
+    assert (await _account(http, headers))["approvals_this_month"] == 0
+
+
+async def test_a_refused_document_is_not_left_claimed(http: httpx.AsyncClient):
+    _, headers = await _namespace()
+    assert (await _approve(http, "doc_taken", finalize=False)).status_code == 200     # anonymous first
+    assert (await _approve(http, "doc_taken", headers)).status_code == 409
+    from etch.models import AssentDocument
+    async with get_session() as session:
+        assert await session.scalar(select(func.count()).select_from(AssentDocument)) == 0
+
+
+async def test_a_non_etch_authorization_header_stays_anonymous(http: httpx.AsyncClient):
+    assert (await _approve(http, "doc_basic", {"Authorization": "Basic dXNlcjpwYXNz"})).status_code == 200
+
+
+async def test_closing_a_link_that_was_just_paid_keeps_it(http: httpx.AsyncClient, square):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    record = await billing._get(ns)
+    square.pay(url)
+    assert (await billing._close_link(ns, record))["pending"] == record["pending"]
+
+
+async def test_closing_a_link_already_gone_is_not_an_error(http: httpx.AsyncClient, square):
+    ns, headers = await _namespace()
+    await http.post("/v1/account/checkout", headers=headers)
+    record = await billing._get(ns)
+    square.links.clear()
+    assert "pending" not in await billing._close_link(ns, record)

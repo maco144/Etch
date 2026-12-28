@@ -6,14 +6,14 @@ Tables:
   - etch_namespaces: Multi-tenant namespace isolation
   - etch_api_keys: API key authentication
   - etch_records: SoR record entries (v1/records API)
-  - etch_assent_usage, etch_assent_documents, etch_billing, etch_billing_payments: plans, approval counts, Square checkout
+  - etch_assent_documents, etch_billing, etch_billing_payments: plans, approval counts, Square checkout
 """
 from __future__ import annotations
 
 import secrets
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -140,21 +140,11 @@ class RecordEntry(Base):
 # Accounts and billing
 # ---------------------------------------------------------------------------
 
-class AssentUsage(Base):
-    """Completed Assent approvals (finalized documents) a namespace key stamped, per UTC month."""
-
-    __tablename__ = "etch_assent_usage"
-
-    id = Column(Integer, primary_key=True, autoincrement=True)
-    namespace_id = Column(String(64), nullable=False)
-    month = Column(String(7), nullable=False)  # 2026-12
-    approvals = Column(Integer, nullable=False, default=0)
-
-    __table_args__ = (UniqueConstraint("namespace_id", "month", name="uq_assent_usage_ns_month"),)
-
-
 class AssentDocument(Base):
-    """The namespace whose key started an Assent document, so its finalize counts there. Anonymous ones have none."""
+    """
+    An Assent document a namespace key started. Its finalize is one approval, counted in
+    finalized_month (UTC, 2026-12). Anonymous documents have no row.
+    """
 
     __tablename__ = "etch_assent_documents"
 
@@ -162,6 +152,9 @@ class AssentDocument(Base):
     document_id = Column(String(128), nullable=False, unique=True)
     namespace_id = Column(String(64), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    finalized_month = Column(String(7), nullable=True)
+
+    __table_args__ = (Index("idx_assent_docs_ns_month", "namespace_id", "finalized_month"),)
 
 
 class BillingAccount(Base):

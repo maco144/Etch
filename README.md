@@ -173,7 +173,7 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 
 **Optional: use a namespace key.** Send `Authorization: Bearer etch_live_sk_...` with a document's first stamp and the
 document belongs to that namespace: when it is finalized (by anyone), that counts as one approval in the namespace's
-UTC month. A namespace with no approvals left this month gets `402` for a new keyed document. Without a key nothing
+UTC month. Unfinished keyed documents hold an approval for up to 30 days; a namespace with none left gets `402` for a new keyed document. Without a key nothing
 changes, and the read and verify endpoints are never counted or limited. Nothing about the namespace goes on the chain.
 
 ### `/v1/account` — plan and approvals (API key)

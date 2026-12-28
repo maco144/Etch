@@ -8,8 +8,10 @@ Anonymous Assent and all verification are never counted or charged.
 ## What counts
 
 A document whose first `POST /v1/assent/stamp` carries a namespace key belongs to that namespace. When it gets its
-`finalized` event (from anyone), that is one approval in the namespace's UTC month. When a namespace has used its
-allowance, a new keyed document gets `402`; documents already started can still finish. `GET /v1/account` shows the
+`finalized` event (from anyone), that is one approval in the namespace's UTC month. A keyed document that is not
+finished yet holds one approval for up to 30 days, so a namespace can't start more than its allowance and finish
+them all. When approvals this month plus held documents reach the allowance, a new keyed document gets `402`;
+documents already started can still finish. `GET /v1/account` shows the
 plan, the allowance and the count.
 
 Plans and prices live only in `PLANS` in `etch/plans.py`. **The numbers there are placeholders** until Alex sets them.
