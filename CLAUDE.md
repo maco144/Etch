@@ -29,7 +29,7 @@ ruff check etch/ tests/
 - **records_api.py** — FastAPI router at `/v1/records/*` (SoR API, namespace-isolated, API key auth)
 - **c2pa.py** — FastAPI router at `/v1/c2pa/*` (C2PA manifest bridge for EU AI Act compliance)
 - **assent_api.py** — FastAPI router at `/v1/assent/*` (anonymous PDF-signer event chain)
-- **assent_docs_api.py** — FastAPI router at `/v1/assent/document/*` (E2EE ciphertext store)
+- **assent_docs_api.py** — FastAPI router at `/v1/assent/document/*` (E2EE ciphertext store; `assent_expire.py` deletes it 30 days after upload)
 - **assent_agent.py / assent_mcp.py** — Assent sender for agents (text→PDF, local E2EE, sign link) + stdio MCP server `etch-assent-mcp`
 - **approvers.py / enroll.py** — Local registry of trusted approver passkeys; `etch-approvers` CLI (invite → code → confirm). Never expose adding approvers over MCP
 - **passkey.py** — Verifies Assent passkey signatures (TypeScript twin: `assent-app/src/lib/passkey.ts`)

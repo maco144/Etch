@@ -253,3 +253,80 @@ class TestLookup:
             headers={"X-Assent-Write-Token": b["write_token"]},
         )
         assert res.status_code == 403
+
+
+# ---------------------------------------------------------------------------
+# 30-day expiry (etch.assent_expire)
+# ---------------------------------------------------------------------------
+
+class TestExpiry:
+    @staticmethod
+    async def _upload(client) -> dict:
+        res = await client.post("/v1/assent/document", content=os.urandom(256))
+        assert res.status_code == 200
+        return res.json()
+
+    @staticmethod
+    def _age(mod, doc_id: str, days: float) -> None:
+        import time
+        then = time.time() - days * 86400
+        for p in (mod._doc_path(doc_id), mod._token_path(doc_id)):
+            os.utime(p, (then, then))
+
+    async def test_deletes_documents_older_than_30_days(self, http):
+        from etch.assent_expire import expire_documents
+        client, mod = http
+        old, young = await self._upload(client), await self._upload(client)
+        self._age(mod, old["document_id"], 31)
+        self._age(mod, young["document_id"], 29)
+
+        assert expire_documents() == [old["document_id"]]
+        assert (await client.get(f"/v1/assent/document/{old['document_id']}")).status_code == 404
+        assert not mod._token_path(old["document_id"]).exists()
+        assert (await client.get(f"/v1/assent/document/{young['document_id']}")).status_code == 200
+
+    async def test_clock_runs_from_upload_not_signing(self, http):
+        from etch.assent_expire import expire_documents
+        client, mod = http
+        doc = await self._upload(client)
+        self._age(mod, doc["document_id"], 31)
+        res = await client.put(
+            f"/v1/assent/document/{doc['document_id']}",
+            content=os.urandom(256),
+            headers={"X-Assent-Write-Token": doc["write_token"]},
+        )
+        assert res.status_code == 204  # signed copy written today
+
+        assert expire_documents() == [doc["document_id"]]
+        assert not mod._doc_path(doc["document_id"]).exists()
+
+    async def test_dry_run_deletes_nothing(self, http):
+        from etch.assent_expire import expire_documents
+        client, mod = http
+        doc = await self._upload(client)
+        self._age(mod, doc["document_id"], 31)
+
+        assert expire_documents(dry_run=True) == [doc["document_id"]]
+        assert mod._doc_path(doc["document_id"]).exists()
+
+    async def test_old_orphan_sidecars_go_too(self, http):
+        import time
+
+        from etch.assent_expire import expire_documents
+        _, mod = http
+        mod.DOC_DIR.mkdir(parents=True, exist_ok=True)
+        then = time.time() - 31 * 86400
+        stale, fresh = mod.DOC_DIR / "gone.partial", mod.DOC_DIR / "busy.partial"
+        for p in (stale, fresh):
+            p.write_bytes(b"x")
+        os.utime(stale, (then, then))
+
+        expire_documents()
+        assert not stale.exists()
+        assert fresh.exists()
+
+    def test_missing_store_is_a_no_op(self, tmp_path, monkeypatch):
+        import etch.assent_docs_api as mod
+        from etch.assent_expire import expire_documents
+        monkeypatch.setattr(mod, "DOC_DIR", tmp_path / "absent")
+        assert expire_documents() == []

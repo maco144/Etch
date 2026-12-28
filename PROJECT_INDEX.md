@@ -22,6 +22,7 @@ etch/
 │   ├── assent_mcp.py        # stdio MCP server `etch-assent-mcp` exposing assent_agent as tools
 │   ├── approvers.py         # Local registry of approvers' passkeys; what counts as their approval
 │   ├── enroll.py            # `etch-approvers` CLI: encrypted invite, spoken code, confirm
+│   ├── assent_expire.py     # Daily job: delete Assent ciphertext 30 days after upload (chain untouched)
 │   ├── backfill_payloads.py # One-off: recover payload_json for rows written before it was stored
 │   ├── dooh_api.py          # FastAPI router: /v1/dooh/* (playback receipts, API key auth)
 │   ├── glyph.py             # Shortcodes (Crockford base32 + checksum) + bar/QR sigil rendering
@@ -84,6 +85,7 @@ etch/
 │                                  #   plc.py (Modbus sim), gateway.py, verify.py (standalone), server.py + page
 ├── deploy/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
+│   ├── etch-assent-expire.{service,timer}  # systemd: daily 30-day Assent document expiry
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
 │   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)
@@ -226,6 +228,7 @@ read-only and registers nothing.
 - `assent_docs_router` — Opaque ciphertext upload/download/replace
 - File-backed by default; IO narrowed to `_read`/`_write` for R2 migration
 - Separate per-IP sliding window (10 uploads/hr) — uploads heavier than stamps
+- Kept 30 days from upload; `assent_expire.py` deletes older blobs daily (`deploy/etch-assent-expire.timer`)
 
 ### assent_agent.py / assent_mcp.py — Assent for agents
 - `request_signature()` — Text → one-page PDF (or an existing PDF), encrypted locally, uploaded as ciphertext; returns `sign_url` (key + write token in the fragment)

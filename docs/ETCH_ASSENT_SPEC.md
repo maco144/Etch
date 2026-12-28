@@ -326,6 +326,13 @@ Storage is local disk at `ETCH_ASSENT_DOC_DIR` (default
 `/var/etch/assent-documents`). All IO is narrowed to `_read` / `_write`, so
 moving to Cloudflare R2 replaces two helpers and changes no HTTP behavior.
 
+*As built:* ciphertext is kept 30 days from upload, then deleted by
+`python -m etch.assent_expire`, run daily by `deploy/etch-assent-expire.timer`.
+The clock starts at `POST`; putting the signed copy back does not extend it. The
+token sidecar goes with the document. The chain, its events and receipts are not
+touched, so a signed PDF the parties kept still verifies. After expiry the
+document's `GET` returns 404.
+
 `PUT` authorizes *before* reading the body, so a rejected caller never gets to
 push 15 MB at the server. It also 404s on a document that does not already exist,
 which stops `PUT` being used as a disguised upload that skips the `POST` path.
@@ -501,8 +508,10 @@ signature field is display-only and deliberately carries no routing logic.
 
 ## V2 Ship Plan — *shipped 2026-04-22/24, except email*
 
-- [ ] Cloudflare R2 bucket provisioned (30-day TTL) — **deferred**; local disk
+- [ ] Cloudflare R2 bucket provisioned — **deferred**; local disk
       behind `_read`/`_write`, so the swap is two functions
+- [x] 30-day document retention — `etch/assent_expire.py`, run daily by
+      `deploy/etch-assent-expire.timer`
 - [x] `etch/assent_docs_api.py` — ciphertext store (POST/GET/PUT/HEAD)
 - [ ] Resend integration for notification emails — **deferred**; sender copies
       the link by hand

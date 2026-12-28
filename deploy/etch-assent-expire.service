@@ -1,0 +1,13 @@
+# Deletes Assent ciphertext 30 days after upload (etch/assent_expire.py). Receipts and the chain stay.
+# Install with etch-assent-expire.timer:
+#   sudo cp deploy/etch-assent-expire.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now etch-assent-expire.timer
+[Unit]
+Description=Etch Assent: delete documents older than 30 days
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/etch
+ExecStart=/usr/bin/docker compose exec -T etch python -m etch.assent_expire
