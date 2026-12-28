@@ -36,8 +36,10 @@ ruff check etch/ tests/
 - **dooh_api.py** — FastAPI router at `/v1/dooh/*` (playback receipts); SDK in **dooh/**
 - **glyph.py / glyph_api.py** — Shortcodes + bar sigils; public resolver at `/g/{shortcode}`
 - **watermark/ + watermark_api.py** — `etchmark` audio watermark; embed/extract endpoints
+- **plans.py** — Plans (prices + allowances, one place), Assent approvals per namespace per month; `etch-billing` operator CLI
+- **billing.py / billing_api.py** — Square hosted checkout, off without `SQUARE_*`; `/v1/account*`, `/v1/billing/square`. Spec: docs/BILLING.md
 - **auth.py** — API key authentication (`etch_{mode}_sk_{token}`), namespace bootstrap
-- **models.py** — SQLAlchemy ORM: `ProofRecord`, `Namespace`, `ApiKey`, `RecordEntry` (4 tables)
+- **models.py** — SQLAlchemy ORM: `ProofRecord`, `Namespace`, `ApiKey`, `RecordEntry`, plus Assent usage and billing tables
 - **db.py** — Async DB sessions (SQLite default, PostgreSQL via `ETCH_DATABASE_URL`)
 - **sdk.py** — Async Python SDK (`EtchClient`) with legacy + v2 API support
 - **backfill_payloads.py** — One-off recovery of `payload_json` for rows written before it was stored
@@ -71,6 +73,7 @@ ruff check etch/ tests/
 - **docs/dooh-spec.md** — DOOH protocol; the trust model section is non-negotiable context
 - **etch/dooh/README.md** — DOOH SDK quickstart
 - **assent-app/README.md** — Assent frontend build + architecture
+- **docs/BILLING.md** — Square settings, sandbox test, opening and closing sales
 - **docs/RELEASING.md** — release procedure (PyPI via OIDC). The PyPI name is `etch-provenance`; `etch` there is an unrelated project. Bump `pyproject.toml` and `etch/__init__.py` together
 
 ## Conventions

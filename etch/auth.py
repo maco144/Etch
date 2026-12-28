@@ -87,6 +87,15 @@ async def require_auth(authorization: str = Header(..., description="Bearer etch
     )
 
 
+async def optional_auth(
+    authorization: str | None = Header(None, description="Optional: Bearer etch_live_sk_... to use a namespace"),
+) -> AuthContext | None:
+    """No header: anonymous (None). A header that is there must be a valid key, never silently ignored."""
+    if authorization is None:
+        return None
+    return await require_auth(authorization)
+
+
 # ---------------------------------------------------------------------------
 # Bootstrap helpers (for dev / first-run)
 # ---------------------------------------------------------------------------

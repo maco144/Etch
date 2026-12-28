@@ -6,13 +6,14 @@ Tables:
   - etch_namespaces: Multi-tenant namespace isolation
   - etch_api_keys: API key authentication
   - etch_records: SoR record entries (v1/records API)
+  - etch_assent_usage, etch_assent_documents, etch_billing, etch_billing_payments: plans, approval counts, Square checkout
 """
 from __future__ import annotations
 
 import secrets
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -65,6 +66,10 @@ class Namespace(Base):
     namespace_id = Column(String(64), nullable=False, unique=True, index=True)  # ns_acme_corp
     name = Column(String(200), nullable=False)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # Set only by a Square payment (etch.billing) or the operator (etch-billing CLI). NULL means "free".
+    plan = Column(String(32), nullable=True)
+    # Operator override of the plan's monthly Assent approvals; NULL means the plan's own number.
+    approval_allowance = Column(Integer, nullable=True)
 
 
 class ApiKey(Base):
@@ -129,6 +134,55 @@ class RecordEntry(Base):
         # satisfies ORDER BY leaf_index DESC, and ASC stays portable to SQLite.
         Index("idx_records_ns_ext_leaf", "namespace_id", "external_id", "leaf_index"),
     )
+
+
+# ---------------------------------------------------------------------------
+# Accounts and billing
+# ---------------------------------------------------------------------------
+
+class AssentUsage(Base):
+    """Completed Assent approvals (finalized documents) a namespace key stamped, per UTC month."""
+
+    __tablename__ = "etch_assent_usage"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    namespace_id = Column(String(64), nullable=False)
+    month = Column(String(7), nullable=False)  # 2026-12
+    approvals = Column(Integer, nullable=False, default=0)
+
+    __table_args__ = (UniqueConstraint("namespace_id", "month", name="uq_assent_usage_ns_month"),)
+
+
+class AssentDocument(Base):
+    """The namespace whose key started an Assent document, so its finalize counts there. Anonymous ones have none."""
+
+    __tablename__ = "etch_assent_documents"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    document_id = Column(String(128), nullable=False, unique=True)
+    namespace_id = Column(String(64), nullable=False)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class BillingAccount(Base):
+    """What Square told us about one namespace's checkout and subscription (etch.billing). Never card data."""
+
+    __tablename__ = "etch_billing"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    namespace_id = Column(String(64), nullable=False, unique=True)
+    record_json = Column(Text, nullable=False)
+
+
+class BillingPayment(Base):
+    """A Square payment counted for a namespace. The unique payment_id makes a repeated event count once."""
+
+    __tablename__ = "etch_billing_payments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    payment_id = Column(String(64), nullable=False, unique=True)
+    namespace_id = Column(String(64), nullable=False, index=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 # ---------------------------------------------------------------------------

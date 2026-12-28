@@ -52,6 +52,8 @@ async def ping() -> None:
 _ADDED_COLUMNS = (
     ("etch_proofs", "payload_json", "TEXT"),
     ("etch_records", "payload_json", "TEXT"),
+    ("etch_namespaces", "plan", "VARCHAR(32)"),
+    ("etch_namespaces", "approval_allowance", "INTEGER"),
 )
 
 

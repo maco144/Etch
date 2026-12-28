@@ -13,6 +13,8 @@ etch/
 │   ├── models.py            # SQLAlchemy ORM: ProofRecord, Namespace, ApiKey, RecordEntry
 │   ├── db.py                # Async DB session (PostgreSQL or SQLite fallback)
 │   ├── auth.py              # API key auth (Bearer etch_{mode}_sk_{token}), namespace bootstrap
+│   ├── plans.py             # Plans + allowances (one place), Assent approvals per namespace/month, etch-billing CLI
+│   ├── billing.py           # Square hosted checkout (off without SQUARE_*); billing_api.py: /v1/account, webhook
 │   ├── api.py               # FastAPI router: /v1/proof/* (legacy, simple registration)
 │   ├── records_api.py       # FastAPI router: /v1/records/* (SoR API, namespace-isolated)
 │   ├── c2pa.py              # FastAPI router: /v1/c2pa/* (C2PA manifest bridge)

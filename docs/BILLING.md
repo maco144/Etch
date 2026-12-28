@@ -1,0 +1,81 @@
+# Billing: plans, approvals and Square checkout
+
+Etch counts completed Assent approvals per namespace and gives each namespace a plan with a monthly allowance
+(`etch/plans.py`). It can sell the paid plan through Square's hosted checkout (`etch/billing.py`). **Square is off
+until every setting below is there.** Off, Etch behaves as before: no prices, no checkout, no webhook route, no sweep.
+Anonymous Assent and all verification are never counted or charged.
+
+## What counts
+
+A document whose first `POST /v1/assent/stamp` carries a namespace key belongs to that namespace. When it gets its
+`finalized` event (from anyone), that is one approval in the namespace's UTC month. When a namespace has used its
+allowance, a new keyed document gets `402`; documents already started can still finish. `GET /v1/account` shows the
+plan, the allowance and the count.
+
+Plans and prices live only in `PLANS` in `etch/plans.py`. **The numbers there are placeholders** until Alex sets them.
+
+A customer can never set their own plan. Only a Square payment (through `billing.sync`) or the operator can:
+
+```bash
+etch-billing show <namespace_id>
+etch-billing set-plan <namespace_id> pro|free
+etch-billing set-allowance <namespace_id> <approvals per month | plan>
+```
+
+A plan the operator sets stays until Square reports a change (a payment, a lapse, a refund).
+
+## Settings Alex fills in
+
+| Setting | What |
+|---|---|
+| `SQUARE_ENVIRONMENT` | `sandbox` or `production`. No default: unset means off |
+| `SQUARE_ACCESS_TOKEN` | Access token of the shared Rising Sun Square account |
+| `SQUARE_LOCATION_ID` | Location the checkout sells from |
+| `SQUARE_WEBHOOK_KEY` | Signature key of the webhook subscription |
+| `SQUARE_WEBHOOK_URL` | Exactly as registered with Square, e.g. `https://etch.locker/v1/billing/square` |
+| `SQUARE_PLAN_VARIATION` | Subscription plan variation id for the paid plan, monthly. Etch only, as subscriptions need one |
+| `ETCH_SALES_OPEN` | `1` to allow new checkouts. The sales switch (below) |
+| `ETCH_PUBLIC_URL` | Where checkout returns to. Default `https://etch.locker` |
+
+Webhook events to subscribe: `payment.created`, `payment.updated`, `subscription.created`, `subscription.updated`,
+`invoice.payment_made`, `invoice.scheduled_charge_failed`, `invoice.updated`, `refund.created`, `refund.updated`.
+
+How it stays safe:
+
+- Hosted checkout only: the customer pays on Square's page, so card data never reaches Etch.
+- A webhook only says what to look up. Etch checks `x-square-hmacsha256-signature`, then reads the payment,
+  subscription and newest invoice back from Square. An hourly sweep catches lost webhooks.
+- The Square account is shared by all Rising Sun products. Payments carry the note `Etch account <namespace_id>`; any
+  payment, subscription or refund not matched to one of Etch's own checkouts is ignored without error.
+- A payment id counts once (unique key on `etch_billing_payments.payment_id`), so repeated, late and out-of-order
+  events change nothing.
+- A full refund ends the paid plan and stops renewal. A renewal that fails keeps the plan for 14 days, then ends it.
+- `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
+  `assent.to`, so sandbox can't run on the public site by accident.
+- Checkout tells the buyer the card statement shows Rising Sun's Square business name, not Etch.
+
+## Sandbox test
+
+Run a staging copy (not on etch.locker or assent.to) with the sandbox token, location, a sandbox plan variation and
+a sandbox webhook pointing at that copy, and `ETCH_SALES_OPEN=1`. Make a namespace with `bootstrap_namespace` and use
+its key:
+
+1. **Buy.** `POST /v1/account/checkout` → open the `url`, pay with Square's sandbox card `4111 1111 1111 1111`.
+   `GET /v1/account` → `plan: pro`, `billing.state: active`.
+2. **Renew.** Let the sandbox subscription reach its next billing date (or start one with a short cadence). The plan stays `pro`, and
+   `billing.until` moves on.
+3. **Fail.** Use the sandbox card that declines (`4000 0000 0000 0002`) for the next invoice. `billing.state:
+   past_due` with a `pay_url`; after 14 days unpaid the plan is `free` and the subscription is cancelled.
+4. **Cancel.** `POST /v1/account/cancel` → `state: ending`; the plan stays `pro` until `until`.
+5. **Refund.** Refund the payment in the dashboard. Within a webhook (or the next sweep) the plan is `free`,
+   `state: refunded`, and the subscription won't renew.
+
+Also check that with every `SQUARE_*` setting removed, `/v1/account/checkout` and `/v1/billing/square` answer `404`
+and `GET /v1/account` shows `billing: {"on_sale": false}` with no price.
+
+## Opening and closing sales
+
+- **Open:** all Square settings set, plus `ETCH_SALES_OPEN=1`. Restart Etch.
+- **Close:** remove `ETCH_SALES_OPEN` (keep the Square settings). Restart. No new checkouts and no price shown, but
+  webhooks and the hourly sweep keep following existing customers: renewals, failures, cancels and refunds.
+- **Off entirely:** remove the Square settings. Paid namespaces keep their plan as last set; nothing follows Square.
