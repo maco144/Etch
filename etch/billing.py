@@ -215,7 +215,7 @@ def _price() -> dict[str, Any]:
 def _alarm(record: Record, key: str, message: str, *args: Any) -> None:
     """
     Something an operator must look at in Square. Logged once per namespace and *key*;
-    deploy/etch-billing-alarms.sh sends it to Alex, so name only the namespace and Square ids, never customer data.
+    deploy/etch-billing-alarms.sh sends it to Alex, so name the namespace, Square ids and amounts, never customer data.
     """
     if key not in record.get("alarms", []):
         record["alarms"] = [*record.get("alarms", []), key]

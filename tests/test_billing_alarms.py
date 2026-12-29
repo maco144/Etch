@@ -73,3 +73,9 @@ def test_a_log_it_cannot_read_alarms_once(run):
     assert run()[0] == 0
     run.log.unlink()
     assert run()[1].count("can't read the log") == 2           # a new outage is news again
+
+
+def test_without_the_alert_library_it_fails_loudly(run, tmp_path):
+    (tmp_path / "alert.sh").write_text("")
+    assert run(_line("Billing ALARM: ns_a: x"))[0] == 1
+    assert not (tmp_path / "state" / "last").exists()             # nothing counted as sent

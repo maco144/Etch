@@ -11,4 +11,5 @@ Requires=docker.service
 Type=oneshot
 WorkingDirectory=/home/linuxuser/etch
 StateDirectory=etch-billing-alarms
+TimeoutStartSec=4min
 ExecStart=/home/linuxuser/etch/deploy/etch-billing-alarms.sh
