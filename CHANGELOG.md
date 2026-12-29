@@ -39,6 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cancels the subscription on a chargeback (found by the sweep when the webhook is lost); keeps looking for a paid
   checkout's lost subscription, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
   refund on the newest paid period; and refuses the sandbox on every form of the public addresses.
+- **Billing alarms reach Alex.** `deploy/etch-billing-alarms.timer` sends each new `Billing ALARM:` line from etch's
+  log through rising-services' `.alert.sh`, once, and alarms when it can't read the log. The alarms no longer name
+  the Square customer id, only the namespace and Square payment or dispute ids.
 - **Portable approval receipt.** `etch-assent-receipt export <document_id>` writes one file with the signed PDF,
   the document's events and proofs, and the registered approver's public key; `verify <file>` checks it with no
   network. A changed PDF, another passkey or an edited event fails. For signatures that hold only the email's
