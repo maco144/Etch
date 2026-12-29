@@ -201,6 +201,12 @@ class TestStampAndFetch:
         event["signer"]["email"] = email
         assert (await client.post("/v1/assent/stamp", json=event)).status_code == 422
 
+    @pytest.mark.parametrize("email", ["", " ", "\t "])
+    async def test_no_hash_for_a_blank_email(self, http, email):  # noqa: F811
+        # stamp stores no hash for a blank email, so a statement naming one could never verify
+        client, _ = http
+        assert (await client.post("/v1/assent/email-hash", json={"email": email})).status_code == 422
+
     async def test_email_hash_lookups_are_slow_to_guess_with(self, http):  # noqa: F811
         from etch.assent_api import EMAIL_HASHES_PER_WINDOW
         client, _ = http

@@ -601,7 +601,8 @@ export default function Sign() {
     setBusyMsg("Waiting for your authenticator…");
     try {
       // The statement is public forever, so it names the hash Etch will store, never the email.
-      const emailHash = stage.signer.email ? await emailHashFor(stage.signer.email) : undefined;
+      // The server drops a blank email, so a blank one must not put a hash in the statement either.
+      const emailHash = stage.signer.email.trim() ? await emailHashFor(stage.signer.email) : undefined;
       const sig = await signWithPasskey({
         statement: buildStatement({
           documentId,

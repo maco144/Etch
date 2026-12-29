@@ -232,7 +232,8 @@ class AssentEvent(BaseModel):
 
 
 class EmailHashRequest(BaseModel):
-    email: str = Field(min_length=1, max_length=320)
+    # Not blank once trimmed: stamp stores no hash for a blank email, so a hash of one could never verify.
+    email: str = Field(min_length=1, max_length=320, pattern=r"\S")
 
 
 class EmailHashResponse(BaseModel):
