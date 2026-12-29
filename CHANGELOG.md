@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Billing never guesses whose a lost Square subscription is** (card 1326). It is attached or cancelled only when
+  exactly one purchase could own it; if another purchase or checkout of the same customer could (open, cancelled,
+  its own subscription missing, payment not visible yet, order unreadable), nothing changes at Square, the plans
+  stay on and one alarm names the subscription and the candidates. "Closest to the payment" is gone. A cancel
+  while the subscription is unfound keeps the plan on (it used to end after 31 days). An order that answers 500
+  or `"order": null` no longer stops other namespaces' syncs.
 - **Pages and docs say what a proof shows.** Checking a proof shows that Etch's records agree. Etch publishes no root
   elsewhere yet, so a proof can't rule out Etch rewriting its own chain. Wording that promised more is gone. The
   structure is called a hash chain, not a Merkle tree (the `mmr_root` field keeps its name). The Assent pages and spec make no e-signature statute or signature-level

@@ -28,6 +28,8 @@ class FakeSquare(httpx.AsyncBaseTransport):
         self.links, self.orders, self.payments, self.subs, self.invoices = {}, {}, {}, {}, {}
         self.disputes = {}
         self.calls, self.down, self.n = [], False, 0
+        self.broken = {}   # order id -> "500", or "null" for a 200 with "order": null
+        self.slow = None   # an async callable awaited before each answer, to mix up the timing
 
     def _id(self, kind):
         self.n += 1
@@ -37,6 +39,8 @@ class FakeSquare(httpx.AsyncBaseTransport):
         path, method = request.url.path, request.method
         body = json.loads(request.content or b"{}")
         self.calls.append((method, path, body))
+        if self.slow:
+            await self.slow()
         if self.down:
             raise httpx.ConnectError("down")
         assert request.url.host == "connect.squareupsandbox.com" and request.headers["authorization"] == "Bearer test-token"
@@ -45,6 +49,8 @@ class FakeSquare(httpx.AsyncBaseTransport):
 
     def _answer(self, method, parts, body):
         missing = 404, {"errors": [{"code": "NOT_FOUND"}]}
+        if parts[0] == "orders" and parts[1] in self.broken:
+            return (500, {"errors": [{"code": "INTERNAL_SERVER_ERROR"}]}) if self.broken[parts[1]] == "500" else (200, {"order": None})
         if parts[0] == "online-checkout":
             if method == "POST":
                 assert body["idempotency_key"] and body["quick_pay"]["location_id"] == "LOC"

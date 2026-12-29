@@ -87,11 +87,15 @@ How it stays safe:
   may still be charging the card, and is looked for at every sweep. After 10 minutes it raises an alarm: find it in
   Square and run `etch-billing attach-subscription`, after which it is followed like any other. If the payment
   started no subscription at all, refund it, which ends the plan. The customer can cancel at any time: Etch says
-  `ending` (to 31 days from the payment), raises an alarm for you to cancel it in Square, and cancels it itself as
-  soon as it finds it. A new purchase on the namespace doesn't forget it: Etch keeps looking and cancels it when
-  found, with an alarm to refund what it charged. Of the customer's subscriptions on the paid plan, it takes
-  the one created closest to that checkout's own payment, never one taken by another namespace and never one that
-  is closer to another paid checkout of the same customer still without its subscription.
+  `ending` and keeps the plan on while the subscription stays unfound (Square may still be charging), raises an
+  alarm for you to cancel it in Square, and cancels it itself as soon as it finds it. A new purchase on the
+  namespace doesn't forget it: Etch keeps looking and cancels it when found, with an alarm to refund what it
+  charged. Etch never guesses whose a subscription is (card 1326). It attaches or cancels one only when exactly
+  one purchase could own it: no other purchase or checkout of the same Square customer that is still without its
+  subscription and was asked for before it (open or cancelled, a stray, a checkout whose payment doesn't show yet
+  or whose order Square can't answer), and it is that purchase's only such subscription. Otherwise nothing changes
+  at Square, the plans stay on, and one alarm names the subscription and every candidate: attach it by hand. Our
+  records are read again after Square's last answer and the claim saved in one transaction.
 - Alarms are saved in the database (`etch_billing_alarms`), one per namespace and cause, and also logged at
   `CRITICAL` from the `etch.billing` logger as `Billing ALARM: …`. They name the namespace, Square ids (payment,
   dispute), amounts and Square's dispute reason, never customer data. Before opening sales, install

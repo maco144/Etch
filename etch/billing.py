@@ -70,6 +70,7 @@ _transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
 _warned: list[bool] = []
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _disputes_done: set[str] = set()   # disputes the sweep already handled in this process
+_claims = asyncio.Lock()   # one subscription claim decided and saved at a time (Etch runs one worker)
 LOST_DISPUTES = ("LOST", "ACCEPTED")           # the bank took the money back: the plan ends
 SETTLED_DISPUTES = ("WON", "INQUIRY_CLOSED")   # the money stayed with us: nothing changes
 
@@ -255,7 +256,9 @@ async def _order_payments(order_id: str, payment_id: str | None) -> list[dict[st
     saved checkout and is unique, while Square may leave the note off a payment.
     """
     ids = [payment_id] if payment_id else []
-    order = (await _square("GET", f"/v2/orders/{order_id}")).get("order", {})
+    order = (await _square("GET", f"/v2/orders/{order_id}")).get("order")
+    if not order:
+        raise SquareError(f"GET /v2/orders/{order_id}: no order")
     ids += [t.get("payment_id") or t["id"] for t in order.get("tenders") or []]
     payments = [(await _square("GET", f"/v2/payments/{i}"))["payment"] for i in dict.fromkeys(ids)]
     return [p for p in payments if p.get("order_id") == order_id]
@@ -275,39 +278,82 @@ def _purchases(record: Record) -> list[Record]:
             *record.get("old_subscriptions", [])]
 
 
-async def _find_subscription(purchase: Record) -> str | None:
+async def _payer(order_id: str) -> tuple[str, str | None] | None:
+    """(payment id, customer) of the finished payment on a checkout's order; None if Square shows none or can't be read."""
+    try:
+        p = await _completed_payment(order_id, None)
+    except SquareError as exc:
+        logger.warning("Billing: checkout order %s not read: %s", order_id, exc)
+        return None
+    return (p["id"], p.get("customer_id")) if p else None
+
+
+def _owners(sub: dict[str, Any], records: dict[str, Record], payers: dict[str, Any]) -> list[str]:
     """
-    The subscription *purchase* (a record or one of its strays) started. Square links the two
-    only through the customer, and one customer can pay for several namespaces.
+    Every purchase or checkout of ours that could have started *sub*: the same customer's (or one whose customer
+    isn't known), still without a subscription, asked for before it. *payers* is _payer() of each checkout's order;
+    a checkout not in it was opened since, and counts as unknown.
+    """
+    customer, out = sub.get("customer_id"), []
+    placed = {p["payment_id"] for r in records.values() for p in _purchases(r)}
+
+    def could(asked_at: float) -> bool:
+        return _timestamp(sub["created_at"]) >= asked_at - 60
+
+    for ns, r in sorted(records.items()):
+        out += [f"{ns} payment {p['payment_id']}" for p in _purchases(r) if not p.get("subscription_id")
+                and p.get("customer_id") in (None, customer) and could(p["asked_at"])]
+        for c in _checkouts(r):
+            payer = payers.get(c["order_id"])
+            if could(c["asked_at"]) and (payer is None or (payer[0] not in placed and payer[1] in (None, customer))):
+                out.append(f"{ns} checkout {c['order_id']} ({'paid by ' + payer[0] if payer else 'no payment seen'})")
+    return out
+
+
+def _with_subscription(record: Record, purchase: Record, sub_id: str) -> Record:
+    """*record* with *purchase* (itself or a stray, which is then to be stopped) given *sub_id*."""
+    if purchase["payment_id"] == record.get("payment_id"):
+        return {**record, "subscription_id": sub_id}
+    return {**record, "strays": [{**p, "subscription_id": sub_id, "stopping": True}
+                                 if p["payment_id"] == purchase["payment_id"] else p for p in record["strays"]]}
+
+
+async def _find_subscription(ns: str, record: Record, purchase: Record) -> tuple[Record, str | None]:
+    """
+    (*record*, the subscription *purchase* started), *purchase* being the record or one of its strays. Square links
+    the two only through the customer, and one customer can pay for several namespaces, so a subscription is taken
+    only if this purchase is the only purchase or checkout of ours that could own it, and the only such subscription.
+    Then it is saved at once. Otherwise nothing is attached, nothing changes at Square, the plans stay on, and one alarm
+    names the subscription and every candidate, for the operator to attach by hand.
     """
     s, customer = settings(), purchase.get("customer_id")
     if not customer or s is None:
-        return None
-    found = (await _square("POST", "/v2/subscriptions/search", {"query": {"filter": {
+        return record, None
+    found = [x for x in (await _square("POST", "/v2/subscriptions/search", {"query": {"filter": {
         "customer_ids": [customer], "location_ids": [s.location]}}})).get("subscriptions") or []
-    records = await _load()
-    others = [p for r in records.values() for p in _purchases(r) if p["payment_id"] != purchase["payment_id"]]
-    taken = {p.get("subscription_id") for p in others}
-    fits = [x for x in found if x["id"] not in taken and x.get("plan_variation_id") == s.variation
-            and _timestamp(x["created_at"]) >= purchase["asked_at"] - 60]
-    if not fits:
-        return None
-    # The same customer's other paid checkouts still without a subscription, placed or not yet.
-    rivals = [(p["asked_at"], p["paid_at"]) for p in others
-              if not p.get("subscription_id") and p.get("customer_id") == customer]
-    for r in records.values():
-        for c in _checkouts(r):
-            p = await _completed_payment(c["order_id"], None)
-            if p and p.get("customer_id") == customer and p["id"] != purchase["payment_id"]:
-                rivals.append((c["asked_at"], _timestamp(p["created_at"])))
-
-    def gap(x: dict[str, Any], paid_at: float) -> float:
-        return abs(_timestamp(x["created_at"]) - paid_at)
-
-    # Created closest to this checkout's own payment, and never one another checkout fits better.
-    mine = [x for x in fits if not any(_timestamp(x["created_at"]) >= asked - 60 and gap(x, paid) < gap(x, purchase["paid_at"])
-                                       for asked, paid in rivals)]
-    return min(mine, key=lambda x: gap(x, purchase["paid_at"]))["id"] if mine else None
+        if x.get("plan_variation_id") == s.variation]
+    if not found:
+        return record, None
+    payers = {c["order_id"]: await _payer(c["order_id"])
+              for r in [*(await _load()).values(), record] for c in _checkouts(r)}
+    me, sub_id = f"{ns} payment {purchase['payment_id']}", None
+    # Our own records read again after Square's last answer, and the claim saved, in one transaction.
+    async with _claims, get_session() as session:
+        rows = {r.namespace_id: r for r in (await session.execute(select(BillingAccount))).scalars()}
+        records = {**{n: json.loads(r.record_json) for n, r in rows.items()}, ns: record}
+        taken = {p.get("subscription_id") for r in records.values() for p in _purchases(r)}
+        mine = {x["id"]: owners for x in found if x["id"] not in taken
+                for owners in [_owners(x, records, payers)] if me in owners}
+        if len(alone := [x for x, owners in mine.items() if owners == [me]]) == 1:
+            sub_id = alone[0]
+            record = _with_subscription(record, purchase, sub_id)
+            rows[ns].record_json = json.dumps(record)
+    for x, owners in ({} if sub_id else mine).items():
+        await _alarm(owners[0].split()[0], {}, f"unsure:{x}",
+                     "subscription %s could belong to any of: %s. Nothing attached or cancelled, plans left on; find "
+                     "whose it is, then run etch-billing attach-subscription, or cancel it in Square if it is a payment's "
+                     "that gives no plan", x, "; ".join(owners))
+    return record, sub_id
 
 
 def _stray(record: Record, payment: dict[str, Any], asked_at: float) -> None:
@@ -323,19 +369,20 @@ async def _stop_strays(ns: str, record: Record) -> Record:
     *record* (already saved) with its strays' subscriptions cancelled, as each is found; the sweep
     keeps looking. A Square error here is logged and never holds up the rest of the sync.
     """
-    for i, p in enumerate(record.get("strays", [])):
-        if p.get("subscription_id"):
-            continue
+    for p in list(record.get("strays", [])):
         try:
-            if not (sub_id := await _find_subscription(p)):
+            if not (sub_id := p.get("subscription_id")):
+                record, sub_id = await _find_subscription(ns, record, p)
+            elif not p.get("stopping"):
+                continue
+            if not sub_id:
                 continue
             await _cancel_by_id(sub_id)
         except SquareError as exc:
             logger.warning("Billing: %s stray %s not checked: %s", ns, p["payment_id"], exc)
             continue
-        strays = list(record["strays"])
-        strays[i] = {**p, "subscription_id": sub_id}
-        record = {**record, "strays": strays}
+        record = {**record, "strays": [{k: v for k, v in x.items() if k != "stopping"}
+                                       if x["payment_id"] == p["payment_id"] else x for x in record["strays"]]}
         await _alarm(ns, record, f"stray:{sub_id}",
                      "%s: subscription %s, started by payment %s which gives no plan, found and "
                      "cancelled; refund what it charged", ns, sub_id, p["payment_id"])
@@ -489,7 +536,8 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
         first = (await _square("GET", f"/v2/payments/{record['payment_id']}"))["payment"]
         record["customer_id"] = record.get("customer_id") or first.get("customer_id")
         if not record.get("subscription_id"):
-            record["subscription_id"] = await _find_subscription(record)
+            record, found = await _find_subscription(ns, record, record)
+            record["subscription_id"] = found
         sub_id = record["subscription_id"]
         if sub_id and record.pop("cancel_asked", False):
             await _cancel_by_id(sub_id)
@@ -504,17 +552,13 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
             record.update(state="refunded", until=_today().isoformat(), pay_url=None)
         else:
             # They paid, and Square may go on charging them, so the plan stays on while we keep looking
-            # (the sweep never stops). Cancelled, it runs to 31 days from the payment.
+            # (the sweep never stops), cancelled or not.
             if time.time() - record["paid_at"] > FIND_SECONDS:
                 await _alarm(ns, record, f"no-subscription:{record['payment_id']}",
                              "%s: payment %s has no subscription in "
                              "Square; find it and run etch-billing attach-subscription, or cancel what charges that "
                              "payment's customer", ns, record["payment_id"])
-            if record.get("cancel_asked"):
-                ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
-                record.update(state="ending" if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
-            else:
-                record.update(state="active", until=None, pay_url=None)
+            record.update(state="ending" if record.get("cancel_asked") else "active", until=None, pay_url=None)
         tier = plans.PAID_PLAN if record["state"] in LIVE else plans.DEFAULT_PLAN
         if tier != record.get("tier"):   # only on a change, so a plan the operator set stays
             await plans.set_plan(ns, tier)
@@ -611,15 +655,17 @@ async def attach(ns: str, sub_id: str) -> Record | None:
             raise ValueError(f"{ns} has no payment to attach a subscription to")
         if record.get("subscription_id"):
             raise ValueError(f"{ns} already follows subscription {record['subscription_id']}")
-        if any(sub_id in {p.get("subscription_id") for p in _purchases(r)} for r in (await _load()).values()):
-            raise ValueError(f"{sub_id} is already followed")
         try:
             await _square("GET", f"/v2/subscriptions/{sub_id}")
         except SquareError as exc:
             if exc.status == 404:
                 raise LookupError(f"no subscription {sub_id} in Square") from exc
             raise
-        await _save(ns, {**record, "subscription_id": sub_id})
+        async with _claims, get_session() as session:   # as in _find_subscription: read again, then saved
+            rows = (await session.execute(select(BillingAccount))).scalars().all()
+            if any(sub_id in {p.get("subscription_id") for p in _purchases(json.loads(r.record_json))} for r in rows):
+                raise ValueError(f"{sub_id} is already followed")
+            next(r for r in rows if r.namespace_id == ns).record_json = json.dumps({**record, "subscription_id": sub_id})
         return await _sync_locked(ns)
 
 
@@ -711,8 +757,9 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
             if state in LOST_DISPUTES:
                 await _alarm(ns, record, f"chargeback:{dispute_id}",
                              "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
-                             payment_id, state, "plan ended, subscription cancelled" if current
-                             else "it paid for an earlier purchase, so the plan now is left alone")
+                             payment_id, state, ("plan ended, subscription cancelled" if record.get("subscription_id")
+                                                 else "plan ended; its subscription isn't found, cancel it in Square")
+                             if current else "it paid for an earlier purchase, so the plan now is left alone")
                 if current:
                     record["disputed"] = dispute_id
             elif state not in SETTLED_DISPUTES:
