@@ -267,8 +267,12 @@ async def _completed_payment(order_id: str, payment_id: str | None) -> dict[str,
 
 
 def _purchases(record: Record) -> list[Record]:
-    """A record's payments whose subscription is (or was) followed: its own, then the strays to stop."""
-    return [*([record] if record.get("payment_id") else []), *record.get("strays", [])]
+    """
+    A record's payments whose subscription is (or was) followed: its own, the strays to stop, then
+    the earlier purchases this namespace bought again after, kept so their renewals are still known.
+    """
+    return [*([record] if record.get("payment_id") else []), *record.get("strays", []),
+            *record.get("old_subscriptions", [])]
 
 
 async def _find_subscription(purchase: Record) -> str | None:
@@ -458,13 +462,17 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
                 await _delete_link(pending["link_id"])
                 record = _retire(record, pending, watch=True)
             record = _retire(record, checkout)
-            strays = record.get("strays", [])
-            if record.get("payment_id") and record.get("customer_id") and not record.get("subscription_id"):
+            strays, olds = record.get("strays", []), record.get("old_subscriptions", [])
+            if record.get("subscription_id"):
+                # The purchase this one replaces: kept, so a chargeback on one of its renewals is still found.
+                olds = [*olds, {k: record.get(k) for k in ("payment_id", "customer_id", "subscription_id")}]
+            elif record.get("payment_id") and record.get("customer_id"):
                 # The purchase this one replaces never found its subscription: keep looking, to stop it.
                 strays = [*strays, {k: record[k] for k in ("payment_id", "customer_id", "asked_at", "paid_at")}]
             return _with_old({"tier": record.get("tier"), "asked_at": checkout["asked_at"], "strays": strays,
-                              "alarms": record.get("alarms", []), "payment_id": payment["id"],
-                              "customer_id": payment.get("customer_id"), "paid_at": _timestamp(payment["created_at"])},
+                              "old_subscriptions": olds, "alarms": record.get("alarms", []),
+                              "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
+                              "paid_at": _timestamp(payment["created_at"])},
                              record.get("old_checkouts", []))
         else:
             continue   # another namespace's payment
@@ -647,24 +655,34 @@ async def _first_paid_by(payment_id: str) -> str | None:
         return await session.scalar(select(BillingPayment.namespace_id).where(BillingPayment.payment_id == payment_id))
 
 
-async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[str]:
-    """The namespaces a payment paid for: its first payment's, or a renewal's, through the customer."""
+async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[tuple[str, str | None]]:
+    """
+    (namespace, subscription) for what a payment paid: a first payment's namespace with None, or a
+    renewal's, through the customer, with the subscription it renewed: current, stray or earlier.
+    """
     ns = await _first_paid_by(payment_id)
     if ns:
-        return [ns]
+        return [(ns, None)]
     try:
         paid = (await _square("GET", f"/v2/payments/{payment_id}"))["payment"]
     except SquareError:
         return []
     # A renewal's payment: the one customer may pay for several namespaces and products, so match
-    # the payment's order to an invoice of the namespace's subscription.
+    # the payment's order to an invoice of one of the namespace's subscriptions.
     found = []
     for n, r in records.items():
-        if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id"):
-            sub = (await _square("GET", f"/v2/subscriptions/{r['subscription_id']}"))["subscription"]
+        for p in _purchases(r):
+            if not p.get("subscription_id") or p.get("customer_id") != paid.get("customer_id"):
+                continue
+            try:
+                sub = (await _square("GET", f"/v2/subscriptions/{p['subscription_id']}"))["subscription"]
+            except SquareError as exc:
+                if exc.status != 404:   # gone from Square: it renews nothing, so it matches nothing
+                    raise
+                continue
             for i in sub.get("invoice_ids") or []:
                 if (await _square("GET", f"/v2/invoices/{i}"))["invoice"].get("order_id") == paid.get("order_id"):
-                    found.append(n)
+                    found.append((n, p["subscription_id"]))
                     break
     return found
 
@@ -679,17 +697,17 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
     payment_id = (dispute.get("disputed_payment") or {}).get("payment_id")
     if not payment_id:
         return
-    first = await _first_paid_by(payment_id)
-    for ns in [first] if first else await _paid_by(payment_id, await _load()):
+    for ns, sub_id in await _paid_by(payment_id, await _load()):
         async with lock(ns):
             # Synced first, so a payment claimed but not yet saved is placed before it is judged.
             record = await _sync_locked(ns)
             if not record:
                 continue
             before = dict(record)
-            # A first payment is this purchase's only if it is the record's; a renewal is matched
-            # through the record's own subscription, so it is always this purchase's.
-            current = not first or record.get("payment_id") == payment_id
+            # A first payment is this purchase's only if it is the record's; a renewal only if it
+            # renewed the record's own subscription, not a stray's or an earlier purchase's.
+            current = (record.get("payment_id") == payment_id if sub_id is None
+                       else record.get("subscription_id") == sub_id)
             if state in LOST_DISPUTES:
                 await _alarm(ns, record, f"chargeback:{dispute_id}",
                              "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
@@ -721,7 +739,7 @@ async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]
     records = await _load()
     payment, sub, invoice, refund = (thing.get(k) for k in ("payment", "subscription", "invoice", "refund"))
     if refund and refund.get("payment_id"):
-        return [(n, None) for n in await _paid_by(refund["payment_id"], records)]
+        return [(n, None) for n, _ in await _paid_by(refund["payment_id"], records)]
     if payment:
         return [(n, payment.get("id")) for n, r in records.items()
                 if any(c["order_id"] == payment.get("order_id") for c in _checkouts(r))]

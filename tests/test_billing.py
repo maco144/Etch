@@ -596,6 +596,32 @@ async def test_an_old_chargeback_never_ends_a_new_purchase(http, square, caplog,
     assert not (await billing._get("ns_acme")).get("disputed")
 
 
+async def test_a_chargeback_on_an_earlier_subscriptions_renewal_raises_an_alarm_only(http, square, caplog):
+    ns, headers = await _namespace()
+    await _buy(http, square, headers)
+    first = next(iter(square.subs.values()))
+    renewal = square.renew(first)                                # the first purchase renewed once
+    renewal["order_id"] = "order_renewal"
+    square.payments["pay_r"] = {"id": "pay_r", "status": "COMPLETED", "order_id": "order_renewal",
+                                 "customer_id": "CUST", "amount_money": {"amount": 1900, "currency": "USD"}}
+    first["status"] = "CANCELED"                                 # then ended
+    await _buy(http, square, headers)                            # and the customer bought again
+    record = await billing._get(ns)
+    record["strays"] = [{"payment_id": "pay_s", "customer_id": "CUST", "asked_at": 0, "paid_at": 0,
+                         "subscription_id": "sub_gone"}]           # one Square no longer knows
+    await billing._save(ns, record)
+    assert (await billing._get(ns))["subscription_id"] != first["id"]
+    dispute = square.dispute(square.payments["pay_r"])
+    dispute["state"] = "LOST"
+    await billing.sweep()
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")   # the plan now is left alone
+    assert not any(s.get("canceled_date") for s in square.subs.values() if s["id"] != first["id"])
+    assert not (await billing._get(ns)).get("disputed")
+    alarms = await _alarms(caplog)
+    assert len(alarms) == 1 and dispute["id"] in alarms[0] and "earlier purchase" in alarms[0]
+
+
 # ── finding a lost subscription ──
 
 @pytest.mark.parametrize("b_placed", [True, False])
