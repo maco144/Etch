@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A namespace key has its own hourly limit.** New documents and uploads sent with one count against the namespace
+  (300 of each an hour), not the IP, so one server can send for many people. Without a key nothing changes.
 - **Privacy notice on the signing site** (`/privacy`, `/assent/privacy`, linked from the footer and the identity
   panel): what the chain keeps forever, that older signatures keep the plain email, and 30 days for documents
   (encrypted backups for a limited time after that). No text names a go-live date; the Verify page reads it from the

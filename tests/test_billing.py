@@ -89,6 +89,32 @@ async def test_a_bad_key_is_refused_not_treated_as_anonymous(http: httpx.AsyncCl
     assert res.status_code == 401
 
 
+async def test_a_key_has_its_own_hourly_limit_apart_from_the_ip(http, monkeypatch, tmp_path):
+    from etch import assent_api
+    from etch import assent_docs_api as docs
+    monkeypatch.setattr(docs, "DOC_DIR", tmp_path)
+    for limiter, most in ((docs._upload_limiter, 1), (docs._keyed_upload_limiter, 2), (assent_api._limiter, 1),
+                          (assent_api._keyed_limiter, 2)):
+        limiter.reset()
+        monkeypatch.setattr(limiter, "_max", most)
+    (_, ours), (_, theirs) = await _namespace("ours"), await _namespace("theirs")
+
+    async def upload(headers=None):
+        return (await http.post("/v1/assent/document", content=b"x", headers=headers or {})).status_code
+    assert [await upload(), await upload()] == [200, 429], "the IP's own"
+    assert [await upload(ours) for _ in range(3)] == [200, 200, 429]
+    assert await upload(theirs) == 200, "one namespace cannot use up another's"
+    assert await upload({"Authorization": "Bearer etch_live_sk_nope"}) == 401, "a bad key is no way past the IP's"
+
+    async def start(doc, headers=None):
+        return (await _approve(http, doc, headers, finalize=False)).status_code
+    assert [await start("anon1"), await start("anon2")] == [200, 429]
+    assert [await start(f"ours{i}", ours) for i in range(3)] == [200, 200, 429]
+    assert await start("theirs1", theirs) == 200
+    for limiter in (docs._upload_limiter, docs._keyed_upload_limiter, assent_api._limiter, assent_api._keyed_limiter):
+        limiter.reset()
+
+
 async def test_no_approvals_left_refuses_a_new_keyed_document_but_not_anonymous_or_verification(http):
     ns, headers = await _namespace()
     await plans.set_allowance(ns, 1)

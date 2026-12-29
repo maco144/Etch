@@ -147,6 +147,10 @@ class _SlidingWindowLimiter:
 
 
 _limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, NEW_DOCUMENTS_PER_WINDOW)
+# A server that sends for many people is one IP. With a namespace key its new documents, and its uploads
+# (assent_docs_api), count against the namespace instead; the monthly allowance still applies.
+KEYED_DOCUMENTS_PER_WINDOW = 300
+_keyed_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, KEYED_DOCUMENTS_PER_WINDOW)
 _followon_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, FOLLOW_ON_EVENTS_PER_WINDOW)
 EMAIL_HASHES_PER_WINDOW = NEW_DOCUMENTS_PER_WINDOW
 _email_hash_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, EMAIL_HASHES_PER_WINDOW)
@@ -424,9 +428,12 @@ async def stamp_event(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     starts_document = event.event_index == 0
-    _check_rate(request, starts_document=starts_document)
-
     owner = auth.namespace_id if auth and starts_document else None
+    if owner:
+        check_keyed_rate(_keyed_limiter, owner, "new documents")
+    else:
+        _check_rate(request, starts_document=starts_document)
+
     # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
     # event_index both pass the check, and a leaf whose save failed would stay in the chain.
     async with get_chain_manager().write_lock(ASSENT_NAMESPACE_ID):
@@ -486,6 +493,13 @@ def _check_rate(request: Request, starts_document: bool) -> None:
             detail=f"Rate limit: max {what} per IP per hour",
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
+
+
+def check_keyed_rate(limiter: _SlidingWindowLimiter, namespace_id: str, what: str) -> None:
+    if not limiter.check(namespace_id):
+        raise HTTPException(
+            status_code=429, detail=f"Rate limit: max {KEYED_DOCUMENTS_PER_WINDOW} {what} per namespace per hour",
+            headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)})
 
 
 def _check_email_hash_rate(request: Request) -> None:

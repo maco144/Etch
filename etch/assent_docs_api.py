@@ -29,11 +29,12 @@ import tempfile
 import threading
 from pathlib import Path
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
-from .assent_api import _client_ip, _SlidingWindowLimiter
+from .assent_api import KEYED_DOCUMENTS_PER_WINDOW, _client_ip, _SlidingWindowLimiter, check_keyed_rate
+from .auth import AuthContext, optional_auth
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ DOC_DIR = Path(os.environ.get("ETCH_ASSENT_DOC_DIR", "/var/etch/assent-documents
 UPLOAD_WINDOW_SECONDS = 3600
 UPLOAD_MAX_REQUESTS = 10
 _upload_limiter = _SlidingWindowLimiter(UPLOAD_WINDOW_SECONDS, UPLOAD_MAX_REQUESTS)
+_keyed_upload_limiter = _SlidingWindowLimiter(UPLOAD_WINDOW_SECONDS, KEYED_DOCUMENTS_PER_WINDOW)
 
 
 # ---------------------------------------------------------------------------
@@ -218,11 +220,12 @@ async def _read_body(request: Request) -> bytes:
     summary="Upload an encrypted document (anonymous)",
     response_model=UploadResponse,
 )
-async def upload_document(request: Request) -> UploadResponse:
+async def upload_document(request: Request, auth: AuthContext | None = Depends(optional_auth)) -> UploadResponse:
     """Store an opaque ciphertext blob and return a ``document_id`` the uploader
-    can share via a URL fragment key."""
-    ip = _client_ip(request)
-    if not _upload_limiter.check(ip):
+    can share via a URL fragment key. With a namespace key the hourly limit is the namespace's, not the IP's."""
+    if auth:
+        check_keyed_rate(_keyed_upload_limiter, auth.namespace_id, "uploads")
+    elif not _upload_limiter.check(_client_ip(request)):
         raise HTTPException(
             status_code=429,
             detail=f"Rate limit: max {UPLOAD_MAX_REQUESTS} uploads per IP per hour",
