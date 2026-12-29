@@ -90,7 +90,7 @@ etch/
 ├── deploy/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
 │   ├── etch-assent-expire.{service,timer}  # systemd: daily 30-day Assent document expiry
-│   ├── etch-billing-alarms.{sh,service,timer}  # systemd: every 5 min, each Billing ALARM log line → .alert.sh once
+│   ├── etch-billing-alarms.{sh,service,timer}  # systemd: every 5 min, each unsent billing alarm (etch-billing alarms) → .alert.sh once
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
 │   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)

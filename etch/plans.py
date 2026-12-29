@@ -127,11 +127,21 @@ def main(argv: list[str] | None = None) -> None:
     sb = sub.add_parser("attach-subscription", help="a paid checkout's Square subscription, found by hand")
     sb.add_argument("namespace_id")
     sb.add_argument("subscription_id")
+    sl = sub.add_parser("alarms", help="billing alarms not yet sent, one per line: id, raised (UTC), message; "
+                        "with --sent, mark those ids sent (deploy/etch-billing-alarms.sh)")
+    sl.add_argument("--sent", nargs="+", type=int, metavar="ID")
     args = p.parse_args(argv)
 
     async def run() -> None:
         from .db import create_tables
         await create_tables()
+        if args.cmd == "alarms":
+            from . import billing
+            if args.sent:
+                return await billing.mark_alarms_sent(args.sent)
+            for a in await billing.unsent_alarms():
+                print(a.id, f"{a.raised_at:%Y-%m-%dT%H:%M:%SZ}", " ".join(a.message.split()), sep="\t")
+            return
         if args.cmd == "set-plan":
             await set_plan(args.namespace_id, args.plan)
         elif args.cmd == "set-allowance":

@@ -89,6 +89,32 @@ async def test_a_bad_key_is_refused_not_treated_as_anonymous(http: httpx.AsyncCl
     assert res.status_code == 401
 
 
+async def test_a_key_has_its_own_hourly_limit_apart_from_the_ip(http, monkeypatch, tmp_path):
+    from etch import assent_api
+    from etch import assent_docs_api as docs
+    monkeypatch.setattr(docs, "DOC_DIR", tmp_path)
+    for limiter, most in ((docs._upload_limiter, 1), (docs._keyed_upload_limiter, 2), (assent_api._limiter, 1),
+                          (assent_api._keyed_limiter, 2)):
+        limiter.reset()
+        monkeypatch.setattr(limiter, "_max", most)
+    (_, ours), (_, theirs) = await _namespace("ours"), await _namespace("theirs")
+
+    async def upload(headers=None):
+        return (await http.post("/v1/assent/document", content=b"x", headers=headers or {})).status_code
+    assert [await upload(), await upload()] == [200, 429], "the IP's own"
+    assert [await upload(ours) for _ in range(3)] == [200, 200, 429]
+    assert await upload(theirs) == 200, "one namespace cannot use up another's"
+    assert await upload({"Authorization": "Bearer etch_live_sk_nope"}) == 401, "a bad key is no way past the IP's"
+
+    async def start(doc, headers=None):
+        return (await _approve(http, doc, headers, finalize=False)).status_code
+    assert [await start("anon1"), await start("anon2")] == [200, 429]
+    assert [await start(f"ours{i}", ours) for i in range(3)] == [200, 200, 429]
+    assert await start("theirs1", theirs) == 200
+    for limiter in (docs._upload_limiter, docs._keyed_upload_limiter, assent_api._limiter, assent_api._keyed_limiter):
+        limiter.reset()
+
+
 async def test_no_approvals_left_refuses_a_new_keyed_document_but_not_anonymous_or_verification(http):
     ns, headers = await _namespace()
     await plans.set_allowance(ns, 1)
@@ -373,8 +399,12 @@ async def test_closing_sales_keeps_a_page_whose_payment_is_still_going_through(h
 
 # ── before sales open: lost subscriptions, chargebacks, price checks ──
 
-def _alarms(caplog) -> list[str]:
-    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("Billing ALARM")]
+async def _alarms(caplog) -> list[str]:
+    """The alarms saved for `etch-billing alarms` to send, which are also the ones logged."""
+    saved = [a.message for a in await billing.unsent_alarms()]
+    assert [f"Billing ALARM: {m}" for m in saved] == [
+        r.getMessage() for r in caplog.records if r.getMessage().startswith("Billing ALARM")]
+    return saved
 
 
 async def _age(ns: str, **seconds_ago: float) -> None:
@@ -390,14 +420,14 @@ async def test_a_subscription_never_found_is_looked_for_alarmed_and_can_be_cance
     await http.post("/v1/billing/square", **event("payment", payment))
     assert (await _account(http, headers))["plan"] == "pro"     # they paid
     await billing.sweep()
-    assert not _alarms(caplog)                                  # Square may just be slow
+    assert not await _alarms(caplog)                                  # Square may just be slow
     await _age(ns, paid_at=3600)
     await billing.sweep()
     await billing.sweep()
-    assert len(_alarms(caplog)) == 1                            # within the hour, once
+    assert len(await _alarms(caplog)) == 1                            # within the hour, once
     res = await http.post("/v1/account/cancel", headers=headers)
     assert res.status_code == 200 and res.json()["state"] == "ending"
-    said = _alarms(caplog)                                      # these go to Alex: namespace and payment only
+    said = await _alarms(caplog)                                      # these go to Alex: namespace and payment only
     assert len(said) == 2 and all(ns in m and payment["id"] in m and payment["customer_id"] not in m for m in said)
     await _age(ns, paid_at=40 * 86400)
     await billing.sweep()
@@ -416,11 +446,11 @@ async def test_an_open_chargeback_raises_an_alarm_and_keeps_the_plan(http, squar
     acct = await _account(http, headers)
     assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")
     assert not any(s.get("canceled_date") for s in square.subs.values())
-    alarms = _alarms(caplog)
+    alarms = await _alarms(caplog)
     assert len(alarms) == 1 and dispute["due_at"] in alarms[0]          # with the answer-by date
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
-    assert len(_alarms(caplog)) == 1
+    assert len(await _alarms(caplog)) == 1
 
 
 @pytest.mark.parametrize("webhook", [True, False])
@@ -438,10 +468,10 @@ async def test_a_lost_chargeback_ends_the_plan_and_the_subscription(http, square
     acct = await _account(http, headers)
     assert (acct["plan"], acct["billing"]["state"]) == ("free", "disputed")
     assert all(s.get("canceled_date") for s in square.subs.values())
-    assert len(_alarms(caplog)) == 2
+    assert len(await _alarms(caplog)) == 2
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "free"
-    assert len(_alarms(caplog)) == 2
+    assert len(await _alarms(caplog)) == 2
 
 
 @pytest.mark.parametrize("outcome", ["WON", "INQUIRY_CLOSED"])
@@ -454,7 +484,7 @@ async def test_a_chargeback_won_changes_nothing(http, square, caplog, outcome):
     acct = await _account(http, headers)
     assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")
     assert not any(s.get("canceled_date") for s in square.subs.values())
-    assert not _alarms(caplog)
+    assert not await _alarms(caplog)
 
 
 async def test_a_plan_ended_by_a_chargeback_still_open_comes_back(http, square, caplog):
@@ -472,7 +502,7 @@ async def test_a_plan_ended_by_a_chargeback_still_open_comes_back(http, square, 
     acct = await _account(http, headers)
     assert (acct["plan"], acct["billing"]["state"], acct["billing"]["until"]) == ("pro", "ending", sub["canceled_date"])
     assert "disputed" not in await billing._get(ns)
-    alarms = _alarms(caplog)                                             # the answer-by date, and the subscription
+    alarms = await _alarms(caplog)                                             # the answer-by date, and the subscription
     assert len(alarms) == 2 and dispute["due_at"] in alarms[0] and "paid-through" in alarms[1]
 
 
@@ -487,7 +517,7 @@ async def test_a_payment_not_of_our_price_gives_nothing(http, square, caplog, mo
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "free"
     assert await _paid_count() == 0
-    assert len(_alarms(caplog)) == 2                           # not counted; its subscription cancelled
+    assert len(await _alarms(caplog)) == 2                           # not counted; its subscription cancelled
     assert next(iter(square.subs.values()))["canceled_date"]
     assert (await http.post("/v1/account/checkout", headers=headers)).status_code == 200   # can buy again
 
@@ -588,7 +618,7 @@ async def test_a_chargeback_on_an_earlier_subscriptions_renewal_raises_an_alarm_
     assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")   # the plan now is left alone
     assert not any(s.get("canceled_date") for s in square.subs.values() if s["id"] != first["id"])
     assert not (await billing._get(ns)).get("disputed")
-    alarms = _alarms(caplog)
+    alarms = await _alarms(caplog)
     assert len(alarms) == 1 and dispute["id"] in alarms[0] and "earlier purchase" in alarms[0]
 
 
@@ -665,7 +695,7 @@ async def test_paying_both_an_old_and_a_new_page_raises_an_alarm(http, square, c
     await billing.sweep()
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
-    assert len(_alarms(caplog)) == 2                            # refund the second one by hand
+    assert len(await _alarms(caplog)) == 2                            # refund the second one by hand
     first, second = square.subs.values()
     assert (await billing._get(ns))["subscription_id"] == first["id"] and not first.get("canceled_date")
     assert second["canceled_date"]                              # what the second one started is stopped
@@ -687,7 +717,7 @@ async def test_an_old_page_paid_at_the_wrong_price_keeps_the_open_checkout(http,
     old_url, new_url = await _two_checkouts(http, square, headers, ns)
     square.pay(old_url)["amount_money"] = {"amount": 1, "currency": "JPY"}
     await billing.sweep()
-    assert len(_alarms(caplog)) == 2                            # not counted; its subscription cancelled
+    assert len(await _alarms(caplog)) == 2                            # not counted; its subscription cancelled
     assert (await billing._get(ns))["pending"]["url"] == new_url
     square.pay(new_url)
     await billing.sweep()
@@ -724,7 +754,7 @@ async def test_a_payment_not_of_our_price_has_its_subscription_cancelled(http, s
     await billing.sweep()
     assert sub["canceled_date"]
     assert (await _account(http, headers))["plan"] == "free"
-    assert any(sub["id"] in m and "cancelled" in m for m in _alarms(caplog))
+    assert any(sub["id"] in m and "cancelled" in m for m in await _alarms(caplog))
     url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
     mine = square.subscribe(square.links[url.rsplit("/", 1)[1]])  # buying again: never the new one
     square.pay(url, subscribe=False)
@@ -764,7 +794,7 @@ async def test_a_new_purchase_keeps_looking_for_the_lost_subscription_and_stops_
     await billing.sweep()
     assert old["canceled_date"] and not new.get("canceled_date")
     assert (await _account(http, headers))["billing"]["state"] == "active"
-    assert any(old["id"] in m and lost["id"] in m for m in _alarms(caplog))
+    assert any(old["id"] in m and lost["id"] in m for m in await _alarms(caplog))
 
 
 async def test_the_operator_attaches_a_subscription_found_by_hand(http, square, monkeypatch):
