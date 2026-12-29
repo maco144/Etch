@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an email is refused), keep a safe copy of it out of the repo, and never change it. `docker-compose.yml` passes it on. Passkeys now sign an `etch-assent-passkey/2` statement naming the hash; one naming the
   plain email is refused. The typed name stays. Events from before keep their email and still verify.
   New `POST /v1/assent/email-hash`; `fetch_signed` uses it to recognise an approver.
+  It allows 30 per IP per hour, and a stamp carrying an email counts against the same 30, since its receipt
+  returns the hash too.
 
 ### Added
 
@@ -43,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   salted hash, `verify` says the email comes from the file and is not checked offline. It shows that the file and Etch's records
   agree; `--key` checks the approver's key against a fingerprint you hold, and `--root` checks one event's entry
   against a root you saved right after it.
+  refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
+  payment made on an old checkout page after a newer checkout replaced it.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
   write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
 

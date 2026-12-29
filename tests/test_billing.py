@@ -501,3 +501,82 @@ async def test_an_old_chargeback_never_ends_a_new_purchase(http, square, caplog)
     billing._disputes_done.clear()                               # as after a restart
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
+
+
+# ── a payment on an old checkout page ──
+
+async def _two_checkouts(http, square, headers, ns):
+    """An old page left open in the buyer's browser, then a newer checkout that closed it."""
+    old_url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    old_link = dict(square.links)
+    record = await billing._get(ns)
+    record["pending"]["asked_at"] -= billing.REUSE_SECONDS + 1
+    await billing._save(ns, record)
+    new_url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    assert new_url != old_url and old_url.rsplit("/", 1)[1] not in square.links
+    square.links.update(old_link)       # its payment was going through as the page closed
+    return old_url, new_url
+
+
+@pytest.mark.parametrize("webhook", [True, False])
+async def test_a_payment_on_an_old_page_after_a_newer_checkout_gives_the_plan(http, square, webhook):
+    ns, headers = await _namespace()
+    old_url, new_url = await _two_checkouts(http, square, headers, ns)
+    payment = square.pay(old_url)
+    if webhook:
+        assert (await http.post("/v1/billing/square", **event("payment", payment))).status_code == 200
+    else:
+        await billing.sweep()           # the webhook was lost
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")
+    assert new_url.rsplit("/", 1)[1] not in square.links        # the newer page can't be paid as well
+    assert (await billing._get(ns))["subscription_id"]
+
+
+async def test_paying_both_an_old_and_a_new_page_raises_an_alarm(http, square, caplog):
+    ns, headers = await _namespace()
+    old_url, new_url = await _two_checkouts(http, square, headers, ns)
+    square.pay(new_url, customer="CUST")
+    await billing.sweep()
+    square.pay(old_url, customer="CUST")
+    await billing.sweep()
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"
+    assert len(_alarms(caplog)) == 1                            # refund the second one by hand
+
+
+async def test_an_old_page_is_watched_only_for_a_few_days(http, square):
+    ns, headers = await _namespace()
+    await _two_checkouts(http, square, headers, ns)
+    record = await billing._get(ns)
+    assert len(record["old_checkouts"]) == 1
+    record["old_checkouts"][0]["closed_at"] -= billing.LINK_DAYS * 86400 + 1
+    await billing._save(ns, record)
+    await billing.sweep()
+    assert not (await billing._get(ns)).get("old_checkouts")
+
+
+async def test_an_old_page_paid_at_the_wrong_price_keeps_the_open_checkout(http, square, caplog):
+    ns, headers = await _namespace()
+    old_url, new_url = await _two_checkouts(http, square, headers, ns)
+    square.pay(old_url)["amount_money"] = {"amount": 1, "currency": "JPY"}
+    await billing.sweep()
+    assert len(_alarms(caplog)) == 1
+    assert (await billing._get(ns))["pending"]["url"] == new_url
+    square.pay(new_url)
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_an_old_page_whose_payment_is_still_going_through_is_kept_past_the_few_days(http, square):
+    ns, headers = await _namespace()
+    old_url, _ = await _two_checkouts(http, square, headers, ns)
+    payment = square.pay(old_url)
+    payment["status"] = "APPROVED"
+    record = await billing._get(ns)
+    record["old_checkouts"][0]["closed_at"] -= billing.LINK_DAYS * 86400 + 1
+    await billing._save(ns, record)
+    await billing.sweep()
+    payment["status"] = "COMPLETED"
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"

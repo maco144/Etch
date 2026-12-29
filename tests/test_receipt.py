@@ -33,7 +33,7 @@ async def _signed_receipt(http, tmp_path, monkeypatch, plain=False):  # noqa: F8
     req = await _ask(client)
     if plain:
         with monkeypatch.context() as old_server:
-            old_server.setattr(assent_api, "_hash_signer_email", lambda signer: signer)
+            old_server.setattr(assent_api, "_hash_signer_email", lambda signer, _request: signer)
             await sign_request(client, req, key, statement={
                 "type": STATEMENT_TYPE_V1, "document_id": req.document_id, "document_hash": req.document_hash,
                 "name": DANA[0], "email": DANA[1]})

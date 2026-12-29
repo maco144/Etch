@@ -12,6 +12,7 @@ import {
   EtchApiError,
   fetchDocumentChain,
   fetchEmailHash,
+  looksLikeCompleteEmail,
   replaceDocument,
   stampEvent,
   type AssentEventPayload,
@@ -562,13 +563,25 @@ export default function Sign() {
     }
     return emailHashRef.current.hash;
   };
+  // Only for a signer heading for a passkey (a drawing doesn't need the hash) and only for an address that
+  // looks finished: Etch allows 30 hashes per IP an hour, and a few signers behind one IP would otherwise use
+  // them up on keystrokes, so the passkey signature itself then fails with 429. A registered approver can
+  // only use a passkey; anyone else shows it by pointing at, focusing or pressing the Passkey button.
+  const [passkeyChosen, setPasskeyChosen] = useState(!!approver);
   const typedEmail = stage.step === "placing" ? stage.signer.email : "";
+  const prefetchEmailHash = () => {
+    if (looksLikeCompleteEmail(typedEmail)) void emailHashFor(typedEmail).catch(() => {});
+  };
+  const choosePasskey = () => {
+    setPasskeyChosen(true);
+    prefetchEmailHash(); // now, not after the pause: the tap may follow at once
+  };
   useEffect(() => {
-    if (!typedEmail.trim()) return;
-    const timer = setTimeout(() => void emailHashFor(typedEmail).catch(() => {}), 500);
+    if (!passkeyChosen) return;
+    const timer = setTimeout(prefetchEmailHash, 500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [typedEmail]);
+  }, [typedEmail, passkeyChosen]);
 
   const signerLabel = () =>
     stage.signer.email || stage.signer.name || "Anonymous signer";
@@ -1076,6 +1089,9 @@ export default function Sign() {
                           )}
                           <button
                             type="button"
+                            onPointerEnter={choosePasskey}
+                            onPointerDown={choosePasskey}
+                            onFocus={choosePasskey}
                             onClick={() => startPasskeySignature(f.id)}
                             disabled={!!busyMsg}
                             className="btn-primary text-xs px-2.5 py-1 disabled:opacity-40"

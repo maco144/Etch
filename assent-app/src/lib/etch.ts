@@ -152,6 +152,13 @@ export async function stampEvent(
   return asJson<AssentReceipt>(res);
 }
 
+/** Worth asking Etch to hash: an @ with a dot somewhere after it. Etch rate-limits hashes per IP, so a
+ *  half-typed address ("ann@", "ann@exa") must not use one up. Not validation: Etch accepts any email. */
+export function looksLikeCompleteEmail(email: string): boolean {
+  const at = email.trim().indexOf("@");
+  return at > 0 && /\.[^.\s]/.test(email.trim().slice(at + 1));
+}
+
 /** The salted hash Etch will store in place of this email. A passkey statement names it. */
 export async function fetchEmailHash(email: string): Promise<string> {
   const res = await fetch(`${apiBase()}/v1/assent/email-hash`, {
