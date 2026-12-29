@@ -1,0 +1,471 @@
+"""
+billing.py — paying for an Etch plan through Square's hosted checkout.
+
+Off unless every SQUARE_* setting below is there (see docs/BILLING.md). Off, Etch behaves
+exactly as without this module: no prices, no checkout, no webhook route, no sweep.
+
+Square is the only source of truth. A webhook, and the hourly sweep, both do the same
+thing: sync(), which reads the namespace's payment, subscription and newest invoice back
+from Square and works out the plan from them. What a webhook *says* is never trusted,
+only what it is about, so repeated, late and out-of-order events change nothing. If
+Square can't be reached nobody's plan changes. Card data never reaches this server.
+
+Rising Sun's products share one Square account, so we see the others' events. Anything
+not matched to one of our own checkouts is ignored without error. A payment counts once:
+etch_billing_payments.payment_id is unique.
+
+    SQUARE_ENVIRONMENT      "sandbox" or "production" (no default)
+    SQUARE_ACCESS_TOKEN, SQUARE_LOCATION_ID
+    SQUARE_WEBHOOK_KEY      signature key of the webhook
+    SQUARE_WEBHOOK_URL      exactly as registered with Square
+    SQUARE_PLAN_VARIATION   Square subscription plan variation for Pro, monthly
+    ETCH_SALES_OPEN=1       new checkouts allowed; without it, existing customers are still followed
+    ETCH_PUBLIC_URL         where checkout returns to (default https://etch.locker)
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from . import plans
+from .db import get_session
+from .models import BillingAccount, BillingPayment
+
+logger = logging.getLogger(__name__)
+
+GRACE_DAYS = 14
+LINK_DAYS = 3                # an unpaid checkout page is closed after this
+REUSE_SECONDS = 3600
+SWEEP_SECONDS = 3600
+API_VERSION = "2026-11-18"
+HOSTS = {"sandbox": "https://connect.squareupsandbox.com", "production": "https://connect.squareup.com"}
+PUBLIC_HOSTS = ("etch.locker", "assent.to")   # sandbox is refused on these
+LIVE = ("active", "ending", "past_due")   # states that include the paid plan
+STATEMENT_NOTE = "Your card statement shows Rising Sun's Square business name, not Etch."
+
+Record = dict[str, Any]
+
+_transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
+_warned: list[bool] = []
+_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+
+class SquareError(Exception):
+    """Square refused or couldn't be reached."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class AlreadyPaid(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Settings:
+    host: str
+    token: str
+    location: str
+    variation: str
+    webhook_key: str
+    webhook_url: str
+    site: str
+
+
+def settings() -> Settings | None:
+    """None unless everything is set: half a setup must not take money."""
+    e = os.environ.get
+    env = e("SQUARE_ENVIRONMENT", "").strip()
+    needed = [e(f"SQUARE_{n}", "").strip() for n in (
+        "ACCESS_TOKEN", "LOCATION_ID", "PLAN_VARIATION", "WEBHOOK_KEY", "WEBHOOK_URL")]
+    if env not in HOSTS or not all(needed):
+        return None
+    token, location, variation, key, url = needed
+    site = e("ETCH_PUBLIC_URL", f"https://{PUBLIC_HOSTS[0]}").strip().rstrip("/")
+    if env == "sandbox" and any(_is_public(u) for u in (url, site)):
+        if not _warned:
+            _warned.append(True)
+            logger.warning("Billing off: SQUARE_ENVIRONMENT=sandbox on the public site")
+        return None
+    return Settings(HOSTS[env], token, location, variation, key, url, site)
+
+
+def _is_public(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return any(host == h or host.endswith("." + h) for h in PUBLIC_HOSTS)
+
+
+def sales_open() -> bool:
+    """A switch of its own: closing sales keeps following those who already pay."""
+    return settings() is not None and os.environ.get("ETCH_SALES_OPEN", "").strip() == "1"
+
+
+async def _square(method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    s = settings()
+    if s is None:
+        raise SquareError("not set up")
+    try:
+        async with httpx.AsyncClient(base_url=s.host, timeout=5, transport=_transport) as http:
+            r = await http.request(method, path, json=body, headers={
+                "Authorization": f"Bearer {s.token}", "Square-Version": API_VERSION})
+        data = r.json() if r.content else {}
+    except (httpx.HTTPError, ValueError) as exc:
+        raise SquareError(f"{method} {path}: {type(exc).__name__}") from exc
+    if r.status_code >= 400:
+        codes = ", ".join(str(e.get("code")) for e in data.get("errors", []))
+        raise SquareError(f"{method} {path}: {r.status_code} {codes}", r.status_code)
+    return data
+
+
+# ---------------------------------------------------------------------------
+# Records (etch_billing: one JSON record per namespace, Square's ids and dates only)
+# ---------------------------------------------------------------------------
+
+async def _load() -> dict[str, Record]:
+    async with get_session() as session:
+        rows = (await session.execute(select(BillingAccount))).scalars().all()
+    return {r.namespace_id: json.loads(r.record_json) for r in rows}
+
+
+async def _get(ns: str) -> Record | None:
+    async with get_session() as session:
+        raw = await session.scalar(select(BillingAccount.record_json).where(BillingAccount.namespace_id == ns))
+    return json.loads(raw) if raw else None
+
+
+async def _save(ns: str, record: Record) -> None:
+    async with get_session() as session:
+        row = await session.scalar(select(BillingAccount).where(BillingAccount.namespace_id == ns))
+        if row is None:
+            session.add(BillingAccount(namespace_id=ns, record_json=json.dumps(record)))
+        else:
+            row.record_json = json.dumps(record)
+
+
+async def _claim_payment(ns: str, payment_id: str) -> bool:
+    """True if this payment is this namespace's. The unique key gives a payment id to one namespace, once."""
+    try:
+        async with get_session() as session:
+            session.add(BillingPayment(payment_id=payment_id, namespace_id=ns))
+        return True
+    except IntegrityError:
+        async with get_session() as session:
+            holder = await session.scalar(select(BillingPayment.namespace_id).where(
+                BillingPayment.payment_id == payment_id))
+        return holder == ns
+
+
+def lock(ns: str) -> asyncio.Lock:
+    """Hold this around anything that reads a record and then acts on it."""
+    return _locks[ns]
+
+
+# ---------------------------------------------------------------------------
+# Reading Square
+# ---------------------------------------------------------------------------
+
+def _timestamp(text: str) -> float:
+    return datetime.fromisoformat(text).timestamp()
+
+
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
+def _note(ns: str) -> str:
+    return f"Etch account {ns}"
+
+
+def _refunded(payment: dict[str, Any]) -> bool:
+    paid = (payment.get("amount_money") or {}).get("amount") or 0
+    back = (payment.get("refunded_money") or {}).get("amount") or 0
+    return paid > 0 and back >= paid
+
+
+async def _completed_payment(ns: str, order_id: str, payment_id: str | None) -> dict[str, Any] | None:
+    """The finished payment for this checkout, if there is one."""
+    ids = [payment_id] if payment_id else []
+    order = (await _square("GET", f"/v2/orders/{order_id}")).get("order", {})
+    ids += [t.get("payment_id") or t["id"] for t in order.get("tenders") or []]
+    for i in dict.fromkeys(ids):
+        payment = (await _square("GET", f"/v2/payments/{i}"))["payment"]
+        ours = payment.get("order_id") == order_id and payment.get("note") == _note(ns)
+        if ours and payment.get("status") == "COMPLETED":
+            return payment
+    return None
+
+
+async def _find_subscription(ns: str, record: Record) -> str | None:
+    """
+    The subscription this checkout started. Square links the two only through the
+    customer, and one customer can pay for several namespaces.
+    """
+    s = settings()
+    if not record.get("customer_id") or s is None:
+        return None
+    found = (await _square("POST", "/v2/subscriptions/search", {"query": {"filter": {
+        "customer_ids": [record["customer_id"]], "location_ids": [s.location]}}})).get("subscriptions") or []
+    taken = {r.get("subscription_id") for n, r in (await _load()).items() if n != ns}
+    fits = [x for x in found
+            if x["id"] not in taken and x.get("plan_variation_id") == s.variation
+            and _timestamp(x["created_at"]) >= record["asked_at"] - 60]
+    return max(fits, key=lambda x: x["created_at"])["id"] if fits else None
+
+
+def _unpaid_since(invoice: dict[str, Any] | None) -> date | None:
+    if not invoice or invoice.get("status") not in ("UNPAID", "PARTIALLY_PAID", "FAILED"):
+        return None
+    due = [p["due_date"] for p in invoice.get("payment_requests") or [] if p.get("due_date")]
+    since = date.fromisoformat(min(due) if due else invoice["created_at"][:10])
+    return since if since < _today() else None   # Square may still be charging the card today
+
+
+async def _cancel_subscription(sub: dict[str, Any]) -> None:
+    if sub["status"] in ("ACTIVE", "PENDING") and not sub.get("canceled_date"):
+        await _square("POST", f"/v2/subscriptions/{sub['id']}/cancel")
+
+
+async def _read_subscription(record: Record) -> Record:
+    """*record* with state, until and pay_url as Square has them now."""
+    sub = (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"]
+    invoices = sub.get("invoice_ids") or []
+    invoice = (await _square("GET", f"/v2/invoices/{invoices[0]}"))["invoice"] if invoices else None
+    since = _unpaid_since(invoice)
+    until, pay_url = sub.get("charged_through_date"), None
+    if invoice and invoice.get("status") == "REFUNDED":
+        # A refunded renewal takes back the month it paid for.
+        state, until = "refunded", _today().isoformat()
+        await _cancel_subscription(sub)
+    elif sub["status"] not in ("ACTIVE", "PENDING"):
+        state = "ended"
+        until = sub.get("canceled_date") or until
+    elif since:
+        last = since + timedelta(days=GRACE_DAYS)
+        state, until = ("past_due" if _today() <= last and not sub.get("canceled_date") else "unpaid"), last.isoformat()
+        link = invoice.get("public_url") or ""   # type: ignore[union-attr]
+        pay_url = link if link.startswith("https://") else None
+        if state == "unpaid":
+            await _cancel_subscription(sub)
+    elif sub.get("canceled_date"):
+        state, until = "ending", sub["canceled_date"]
+    else:
+        state = "active"
+    return {**record, "state": state, "until": until, "pay_url": pay_url}
+
+
+async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
+    before = await _get(ns)
+    if before is None:
+        return None
+    record = dict(before)
+    pending = record.get("pending")
+    if pending:
+        payment = await _completed_payment(ns, pending["order_id"], payment_id)
+        if payment and await _claim_payment(ns, payment["id"]):
+            record = {"tier": record.get("tier"), "asked_at": pending["asked_at"],
+                      "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
+                      "paid_at": _timestamp(payment["created_at"])}
+    if record.get("payment_id"):
+        first = (await _square("GET", f"/v2/payments/{record['payment_id']}"))["payment"]
+        if not record.get("subscription_id"):
+            record["subscription_id"] = await _find_subscription(ns, record)
+        if _refunded(first):
+            record.update(state="refunded", until=_today().isoformat(), pay_url=None)
+            if record["subscription_id"]:
+                await _cancel_subscription(
+                    (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"])
+        elif record["subscription_id"]:
+            record = await _read_subscription(record)
+        else:
+            # They paid, so they get what they paid for while we look.
+            logger.warning("Billing: no subscription found yet for %s, payment %s", ns, record["payment_id"])
+            ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
+            record.update(state="active" if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
+        tier = plans.PAID_PLAN if record["state"] in LIVE else plans.DEFAULT_PLAN
+        if tier != record.get("tier"):   # only on a change, so a plan the operator set stays
+            await plans.set_plan(ns, tier)
+            record["tier"] = tier
+            logger.info("Billing: %s is now %s (%s)", ns, tier, record["state"])
+    if record != before:
+        await _save(ns, record)
+    return record
+
+
+async def sync(ns: str, payment_id: str | None = None) -> Record | None:
+    """Bring one namespace in line with Square. Raises, changing nothing, if Square can't be read."""
+    async with lock(ns):
+        return await _sync_locked(ns, payment_id)
+
+
+# ---------------------------------------------------------------------------
+# What customers do — none of it can change a plan; only sync() can, from Square
+# ---------------------------------------------------------------------------
+
+async def _close_link(ns: str, record: Record) -> Record:
+    """
+    Close an unpaid checkout page so it can't be paid later. If it was paid just before it
+    closed, *record* comes back with its pending checkout, for the caller to sync.
+    """
+    pending = record.get("pending")
+    if not pending:
+        return record
+    try:
+        await _square("DELETE", f"/v2/online-checkout/payment-links/{pending['link_id']}")
+    except SquareError as exc:
+        if exc.status != 404:   # 404: already gone, which is what we want
+            raise
+    if await _completed_payment(ns, pending["order_id"], None):
+        return record
+    return {k: v for k, v in record.items() if k != "pending"}
+
+
+async def checkout(ns: str) -> str:
+    """The address of a Square page where this namespace can pay for the paid plan."""
+    s = settings()
+    if s is None or not sales_open():
+        raise SquareError("not on sale")
+    async with lock(ns):
+        record = await _sync_locked(ns) or {}
+        if record.get("state") in LIVE:
+            raise AlreadyPaid
+        pending = record.get("pending")
+        if pending and time.time() - pending["asked_at"] < REUSE_SECONDS:
+            return pending["url"]
+        record = await _close_link(ns, record)
+        if record.get("pending"):   # paid in the meantime
+            if ((await _sync_locked(ns)) or {}).get("state") in LIVE:
+                raise AlreadyPaid
+            raise SquareError(f"checkout for {ns} paid but not yet placed")
+        asked = time.time()
+        plan = plans.PLANS[plans.PAID_PLAN]
+        link = (await _square("POST", "/v2/online-checkout/payment-links", {
+            "idempotency_key": str(uuid.uuid4()),
+            "quick_pay": {"name": f"Etch {plan['name']}, monthly",
+                          "price_money": {"amount": plan["price_cents"], "currency": "USD"}, "location_id": s.location},
+            "checkout_options": {"subscription_plan_id": s.variation, "redirect_url": f"{s.site}/?paid"},
+            "payment_note": _note(ns),
+        }))["payment_link"]
+        # Saved before the customer sees the page: a payment we can't place is the worst outcome.
+        await _save(ns, {**record, "pending": {
+            "order_id": link["order_id"], "link_id": link["id"], "url": link["url"], "asked_at": asked}})
+        return link["url"]
+
+
+async def cancel(ns: str) -> Record | None:
+    """Stop renewing. The plan stays until the end of what's been paid for."""
+    async with lock(ns):
+        record = await _sync_locked(ns)
+        if not record or record.get("state") not in LIVE:
+            return record
+        if not record.get("subscription_id"):
+            raise SquareError(f"no subscription known for {ns}")
+        await _cancel_subscription(
+            (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"])
+        return await _sync_locked(ns)
+
+
+async def summary(ns: str) -> dict[str, Any]:
+    """What GET /v1/account shows about billing. Reads nothing from Square; no prices unless on sale."""
+    if settings() is None:
+        return {"on_sale": False}
+    record = await _get(ns) or {}
+    out: dict[str, Any] = {"on_sale": sales_open(), "state": record.get("state", "none"),
+                           "until": record.get("until"), "pay_url": record.get("pay_url")}
+    if out["on_sale"]:
+        out["price"] = {"plan": plans.PAID_PLAN, "amount_cents": plans.PLANS[plans.PAID_PLAN]["price_cents"],
+                        "currency": "USD", "per": "month"}
+        out["statement_note"] = STATEMENT_NOTE
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Webhook and sweep
+# ---------------------------------------------------------------------------
+
+def signed_by_square(body: bytes, signature: str) -> bool:
+    s = settings()
+    if s is None or not signature:
+        return False
+    want = base64.b64encode(hmac.new(s.webhook_key.encode(), s.webhook_url.encode() + body, hashlib.sha256).digest())
+    return hmac.compare_digest(want, signature.encode())
+
+
+_NOTE = re.compile(re.escape(_note("")) + r"(\S+)")
+
+
+async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """(namespace, payment id) pairs an event may be about. Other products' events match nothing."""
+    thing = (event.get("data") or {}).get("object") or {}
+    records = await _load()
+    payment, sub, invoice, refund = (thing.get(k) for k in ("payment", "subscription", "invoice", "refund"))
+    if refund and refund.get("payment_id"):
+        async with get_session() as session:
+            ns = await session.scalar(select(BillingPayment.namespace_id).where(
+                BillingPayment.payment_id == refund["payment_id"]))
+        if ns:
+            return [(ns, None)]
+        # A renewal's payment: find its subscription through the payment's customer.
+        try:
+            paid = (await _square("GET", f"/v2/payments/{refund['payment_id']}"))["payment"]
+        except SquareError:
+            return []
+        return [(n, None) for n, r in records.items()
+                if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id")]
+    if payment:
+        named = _NOTE.fullmatch(payment.get("note") or "")
+        return [(n, payment.get("id")) for n, r in records.items() if r.get("pending") and (
+            r["pending"]["order_id"] == payment.get("order_id") or (named and named[1] == n))]
+    if sub:
+        return [(n, None) for n, r in records.items() if r.get("subscription_id") == sub.get("id")
+                or (r.get("payment_id") and not r.get("subscription_id") and r.get("customer_id") == sub.get("customer_id"))]
+    if invoice and invoice.get("subscription_id"):
+        return [(n, None) for n, r in records.items() if r.get("subscription_id") == invoice["subscription_id"]]
+    return []
+
+
+async def handle_event(event: dict[str, Any]) -> None:
+    for ns, payment_id in await _namespaces_for(event):
+        await sync(ns, payment_id)
+
+
+async def sweep() -> None:
+    """Catch whatever no webhook told us, and close old checkout pages."""
+    for ns, record in (await _load()).items():
+        if not record.get("pending") and record.get("state") not in (*LIVE, "unpaid"):
+            continue
+        try:
+            async with lock(ns):
+                now = await _sync_locked(ns)
+                if now and now.get("pending") and time.time() - now["pending"]["asked_at"] > LINK_DAYS * 86400:
+                    closed = await _close_link(ns, now)
+                    await (_sync_locked(ns) if closed.get("pending") else _save(ns, closed))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Billing: %s not checked: %s", ns, exc)
+
+
+async def run_sweep_loop() -> None:
+    while True:
+        try:
+            if settings():
+                await sweep()
+        except Exception:
+            logger.exception("Billing sweep failed; will retry")
+        await asyncio.sleep(SWEEP_SECONDS)

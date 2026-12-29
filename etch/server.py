@@ -22,6 +22,9 @@ from . import __version__
 from .api import router as proof_router
 from .assent_api import assent_router, clear_stored_ip_hashes, ensure_assent_namespace
 from .assent_docs_api import assent_docs_router, check_store_async
+from .billing import run_sweep_loop
+from .billing import settings as billing_settings
+from .billing_api import billing_router
 from .c2pa import c2pa_router
 from .chain_manager import restore_global_chain
 from .db import create_tables, ping
@@ -62,8 +65,11 @@ async def lifespan(app: FastAPI):
     await restore_global_chain()  # before any request appends; raises rather than restart at leaf 0
     await ensure_assent_namespace()
     await clear_stored_ip_hashes()
+    sweeper = asyncio.create_task(run_sweep_loop()) if billing_settings() else None  # off: nothing runs
     logger.info("[Etch] Server ready — chain initialized (v1/proof + v1/records + v1/assent)")
     yield
+    if sweeper:
+        sweeper.cancel()
 
 
 app = FastAPI(
@@ -80,6 +86,7 @@ app.include_router(dooh_router)
 app.include_router(assent_router)
 app.include_router(assent_docs_router)
 app.include_router(glyph_router)
+app.include_router(billing_router)
 app.include_router(watermark_router)
 
 

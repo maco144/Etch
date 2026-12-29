@@ -171,6 +171,24 @@ Client-side PDF signing with an anonymous provenance chain. Plaintext PDFs are e
 | `GET` | `/v1/assent/verify?hash={sha256}` | Find events by document hash |
 | `POST`/`GET`/`PUT`/`HEAD` | `/v1/assent/document[/{doc_id}]` | Opaque ciphertext store (10 uploads/hr per IP, 15 MB, deleted 30 days after upload) |
 
+**Optional: use a namespace key.** Send `Authorization: Bearer etch_live_sk_...` with a document's first stamp and the
+document belongs to that namespace: when it is finalized (by anyone), that counts as one approval in the namespace's
+UTC month. Unfinished keyed documents hold an approval for up to 30 days; a namespace with none left gets `402` for a new keyed document. Without a key nothing
+changes, and the read and verify endpoints are never counted or limited. Nothing about the namespace goes on the chain.
+
+### `/v1/account` â€” plan and approvals (API key)
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/v1/account` | Plan, approvals per month, approvals used this month, billing state |
+| `POST` | `/v1/account/checkout` | Square hosted checkout link (only while sales are open) |
+| `POST` | `/v1/account/cancel` | Stop renewing; the plan stays until the paid month ends |
+| `POST` | `/v1/billing/square` | Square webhook |
+
+Square billing is off unless configured; see [`docs/BILLING.md`](docs/BILLING.md). Plans and allowances live in
+`etch/plans.py`. The operator sets a plan by hand with `etch-billing set-plan <namespace_id> <plan>` or
+`etch-billing set-allowance <namespace_id> <n|plan>`.
+
 Product + protocol spec: [`docs/ETCH_ASSENT_SPEC.md`](docs/ETCH_ASSENT_SPEC.md). Frontend lives in [`assent-app/`](assent-app/) and builds to `site/assent/`.
 
 **Assent MCP server: an agent asks a human to sign.** `request_signature` takes plain text, which it renders to a one-page sign-off PDF, or a path to an existing PDF. It encrypts the document on the agent's machine, uploads only the ciphertext, stamps the plaintext hash as event 0, and returns a `sign_url` that opens in the normal Assent Sign page. The agent delivers the link itself. The key exists only in that URL and in a 0600 file under `~/.etch/assent/requests/`. `signature_status` reads the public chain and reports one of sent, opened, signing, or finalized. It also flags a signer who was shown different bytes from what was sent. `fetch_signed` downloads the signed copy, decrypts it locally, saves it only if its SHA-256 equals the chain's `finalized` hash, recomputes the inclusion proof, and refuses if the signer Etch reports is not the one on the chain.
@@ -277,6 +295,7 @@ async with EtchClient(base_url="http://localhost:8100", api_key="etch_live_sk_â€
 | `ETCH_DATABASE_URL` / `DATABASE_URL` | `sqlite+aiosqlite:///./etch.db` | Database connection string |
 | `ETCH_LOG_LEVEL` | `INFO` | Level for the `etch` loggers (dedup suppressions log here) |
 | `ETCH_ASSENT_DOC_DIR` | `/var/etch/assent-documents` | Ciphertext blob storage for Assent send-to-sign |
+| `SQUARE_*`, `ETCH_SALES_OPEN`, `ETCH_PUBLIC_URL` | unset | Square checkout, off by default: [`docs/BILLING.md`](docs/BILLING.md) |
 
 Optional extras: `pip install "etch-provenance[postgres]"` (asyncpg), `"etch-provenance[qr]"` (QR sigils), `"etch-provenance[mcp]"`, `"etch-provenance[dev]"`, `"etch-provenance[all]"`.
 

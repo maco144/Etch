@@ -1,0 +1,287 @@
+"""Namespace plans, Assent approval counts, and Square checkout (against a fake Square, never the real one)."""
+from __future__ import annotations
+
+import hashlib
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+
+from etch import billing, plans
+from etch.db import get_session
+from etch.models import BillingPayment
+
+from . import test_assent_api
+from .fake_square import ENV, FakeSquare, event, signed
+
+http = test_assent_api.http  # the fixture: app on an in-memory database
+
+SQUARE_KEYS = (*ENV, "SQUARE_PLAN_MONTH")
+
+
+@pytest.fixture(autouse=True)
+def no_square(monkeypatch):
+    for k in SQUARE_KEYS:
+        monkeypatch.delenv(k, raising=False)
+
+
+@pytest.fixture
+def square(monkeypatch):
+    for k, v in ENV.items():
+        monkeypatch.setenv(k, v)
+    fake = FakeSquare()
+    monkeypatch.setattr(billing, "_transport", fake)
+    return fake
+
+
+async def _namespace(name="acme"):
+    from etch.auth import bootstrap_namespace
+    ns_id, key = await bootstrap_namespace(name, namespace_id=f"ns_{name}")
+    return ns_id, {"Authorization": f"Bearer {key}"}
+
+
+def _sha(s: str) -> str:
+    return hashlib.sha256(s.encode()).hexdigest()
+
+
+async def _approve(http, doc, headers=None, finalize=True):
+    first = {"document_id": doc, "event_type": "created", "document_hash": _sha(doc), "event_index": 0}
+    res = await http.post("/v1/assent/stamp", json=first, headers=headers or {})
+    if res.status_code != 200 or not finalize:
+        return res
+    last = {"document_id": doc, "event_type": "finalized", "document_hash": _sha(doc + "!"),
+            "parent_hash": _sha(doc), "event_index": 1}
+    return await http.post("/v1/assent/stamp", json=last)   # the finalize may come from anyone, keyless
+
+
+async def _account(http, headers):
+    return (await http.get("/v1/account", headers=headers)).json()
+
+
+async def _paid_count():
+    async with get_session() as session:
+        return await session.scalar(select(func.count()).select_from(BillingPayment))
+
+
+# ── accounts and approval counts ──
+
+async def test_keyed_documents_count_when_finalized_and_anonymous_ones_never(http: httpx.AsyncClient):
+    _, headers = await _namespace()
+    assert (await _approve(http, "doc_anon")).status_code == 200
+    assert (await _approve(http, "doc_keyed", headers)).status_code == 200
+    assert (await _approve(http, "doc_open", headers, finalize=False)).status_code == 200
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["approvals_this_month"], acct["approvals_per_month"]) == ("free", 1, 10)
+    assert acct["billing"] == {"on_sale": False}
+
+
+async def test_a_bad_key_is_refused_not_treated_as_anonymous(http: httpx.AsyncClient):
+    res = await _approve(http, "doc_x", {"Authorization": "Bearer etch_live_sk_nope"})
+    assert res.status_code == 401
+
+
+async def test_no_approvals_left_refuses_a_new_keyed_document_but_not_anonymous_or_verification(http):
+    ns, headers = await _namespace()
+    await plans.set_allowance(ns, 1)
+    assert (await _approve(http, "doc_1", headers)).status_code == 200
+    assert (await _approve(http, "doc_2", headers)).status_code == 402
+    assert (await _approve(http, "doc_3")).status_code == 200
+    assert (await http.get(f"/v1/assent/verify?hash={_sha('doc_1!')}")).status_code == 200
+    assert (await http.get("/v1/assent/chain/doc_1")).json()["chain_intact"] is True
+    await plans.set_plan(ns, "pro")
+    await plans.set_allowance(ns, None)
+    assert (await _account(http, headers))["approvals_per_month"] == plans.PLANS["pro"]["approvals_per_month"]
+
+
+async def test_no_api_takes_a_plan_from_the_customer(http: httpx.AsyncClient):
+    _, headers = await _namespace()
+    for method in ("POST", "PUT", "PATCH"):
+        res = await http.request(method, "/v1/account", headers=headers, json={"plan": "pro"})
+        assert res.status_code == 405
+    assert (await _account(http, headers))["plan"] == "free"
+
+
+# ── Square switched off ──
+
+async def test_everything_off_without_square_settings(http: httpx.AsyncClient, monkeypatch):
+    monkeypatch.setenv("ETCH_SALES_OPEN", "1")    # the sales switch alone opens nothing
+    _, headers = await _namespace()
+    assert billing.settings() is None
+    assert (await _account(http, headers))["billing"] == {"on_sale": False}
+    assert (await http.post("/v1/account/checkout", headers=headers)).status_code == 404
+    assert (await http.post("/v1/account/cancel", headers=headers)).status_code == 404
+    assert (await http.post("/v1/billing/square", **signed({"type": "payment.updated"}))).status_code == 404
+
+
+def test_half_a_setup_or_sandbox_on_the_public_site_is_off(square, monkeypatch):
+    assert billing.settings() is not None
+    monkeypatch.delenv("SQUARE_ENVIRONMENT")
+    assert billing.settings() is None
+    monkeypatch.setenv("SQUARE_ENVIRONMENT", "sandbox")
+    monkeypatch.setenv("ETCH_PUBLIC_URL", "https://etch.locker")
+    assert billing.settings() is None
+    monkeypatch.setenv("SQUARE_ENVIRONMENT", "production")
+    assert billing.settings() is not None
+
+
+# ── Square switched on (fake) ──
+
+async def _buy(http, square, headers):
+    res = await http.post("/v1/account/checkout", headers=headers)
+    assert res.status_code == 200
+    payment = square.pay(res.json()["url"])
+    assert (await http.post("/v1/billing/square", **event("payment", payment))).status_code == 200
+    return payment
+
+
+async def test_buying_turns_the_plan_on(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    acct = await _account(http, headers)
+    assert acct["billing"]["price"]["amount_cents"] == plans.PLANS["pro"]["price_cents"]
+    assert "Rising Sun" in acct["billing"]["statement_note"]
+    res = await http.post("/v1/account/checkout", headers=headers)
+    assert "Rising Sun" in res.json()["statement_note"]
+    sent = square.calls[-1][2]
+    assert sent["payment_note"] == "Etch account ns_acme"
+    assert sent["quick_pay"]["price_money"] == {"amount": plans.PLANS["pro"]["price_cents"], "currency": "USD"}
+    assert (await _account(http, headers))["plan"] == "free"           # opened, not paid
+    square.pay(res.json()["url"])
+    await billing.sweep()                                              # no webhook: the sweep finds it
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")
+    assert (await http.post("/v1/account/checkout", headers=headers)).status_code == 409
+
+
+async def test_signature_is_checked(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    good = event("payment", square.pay(url))
+    assert (await http.post("/v1/billing/square", content=good["content"])).status_code == 403
+    assert (await http.post("/v1/billing/square", content=good["content"] + b" ", headers=good["headers"])).status_code == 403
+    assert (await _account(http, headers))["plan"] == "free"
+
+
+async def test_a_repeated_event_counts_the_payment_once(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    for _ in range(3):
+        assert (await http.post("/v1/billing/square", **event("payment", payment))).status_code == 200
+    assert await _paid_count() == 1
+    assert (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_another_products_events_are_ignored_without_error(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    await http.post("/v1/account/checkout", headers=headers)
+    theirs = {"id": "pay_d", "status": "COMPLETED", "order_id": "order_dicta", "note": "Dicta account u_1",
+              "customer_id": "OTHER", "amount_money": {"amount": 500, "currency": "USD"}}
+    square.payments["pay_d"] = theirs
+    for kind, thing in (("payment", theirs), ("subscription", {"id": "sub_d", "customer_id": "OTHER"}),
+                        ("invoice", {"id": "inv_d", "subscription_id": "sub_d"}),
+                        ("refund", {"id": "ref_d", "payment_id": "pay_d"}),
+                        ("refund", {"id": "ref_e", "payment_id": "pay_unknown_to_square"})):
+        assert (await http.post("/v1/billing/square", **event(kind, thing))).status_code == 200
+    assert (await _account(http, headers))["plan"] == "free"
+    assert await _paid_count() == 0
+
+
+async def test_a_refund_takes_the_plan_back(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    refund = square.refund(payment)
+    assert (await http.post("/v1/billing/square", **event("refund", refund))).status_code == 200
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("free", "refunded")
+    assert all(s.get("canceled_date") for s in square.subs.values())   # and it won't renew
+    assert (await http.post("/v1/billing/square", **event("refund", refund))).status_code == 200
+    assert (await _account(http, headers))["plan"] == "free"
+
+
+async def test_a_refunded_renewal_takes_the_plan_back(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    await _buy(http, square, headers)
+    sub = next(iter(square.subs.values()))
+    square.renew(sub)["status"] = "REFUNDED"
+    assert (await http.post("/v1/billing/square", **event("subscription", sub))).status_code == 200
+    assert (await _account(http, headers))["plan"] == "free"
+
+
+async def test_a_failed_renewal_keeps_the_plan_for_the_grace_period_then_ends_it(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    await _buy(http, square, headers)
+    sub = next(iter(square.subs.values()))
+    square.renewal_fails(sub, days_ago=3)
+    await billing.sweep()
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("pro", "past_due")
+    assert acct["billing"]["pay_url"].startswith("https://")
+    square.invoices[sub["invoice_ids"][0]]["payment_requests"] = [{"due_date": "2000-01-01"}]
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    assert sub["canceled_date"]
+
+
+async def test_cancel_keeps_what_was_paid_for(http: httpx.AsyncClient, square):
+    _, headers = await _namespace()
+    await _buy(http, square, headers)
+    res = await http.post("/v1/account/cancel", headers=headers)
+    assert res.json()["state"] == "ending"
+    assert (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_closed_sales_still_follow_existing_customers(http: httpx.AsyncClient, square, monkeypatch):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    monkeypatch.delenv("ETCH_SALES_OPEN")
+    acct = await _account(http, headers)
+    assert acct["billing"]["on_sale"] is False and "price" not in acct["billing"]
+    _, other = await _namespace("other")
+    assert (await http.post("/v1/account/checkout", headers=other)).status_code == 404
+    assert (await http.post("/v1/billing/square", **event("refund", square.refund(payment)))).status_code == 200
+    assert (await _account(http, headers))["plan"] == "free"
+
+
+async def test_an_operator_plan_survives_a_sync(http: httpx.AsyncClient, square):
+    ns, headers = await _namespace()
+    await _buy(http, square, headers)
+    await plans.set_allowance(ns, 9999)
+    await billing.sweep()
+    assert (await _account(http, headers))["approvals_per_month"] == 9999
+
+
+async def test_unfinished_documents_hold_the_allowance(http: httpx.AsyncClient):
+    ns, headers = await _namespace()
+    await plans.set_allowance(ns, 2)
+    assert (await _approve(http, "doc_a", headers, finalize=False)).status_code == 200
+    assert (await _approve(http, "doc_b", headers, finalize=False)).status_code == 200
+    assert (await _approve(http, "doc_c", headers, finalize=False)).status_code == 402
+    assert (await _account(http, headers))["approvals_this_month"] == 0
+
+
+async def test_a_refused_document_is_not_left_claimed(http: httpx.AsyncClient):
+    _, headers = await _namespace()
+    assert (await _approve(http, "doc_taken", finalize=False)).status_code == 200     # anonymous first
+    assert (await _approve(http, "doc_taken", headers)).status_code == 409
+    from etch.models import AssentDocument
+    async with get_session() as session:
+        assert await session.scalar(select(func.count()).select_from(AssentDocument)) == 0
+
+
+async def test_a_non_etch_authorization_header_stays_anonymous(http: httpx.AsyncClient):
+    assert (await _approve(http, "doc_basic", {"Authorization": "Basic dXNlcjpwYXNz"})).status_code == 200
+
+
+async def test_closing_a_link_that_was_just_paid_keeps_it(http: httpx.AsyncClient, square):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    record = await billing._get(ns)
+    square.pay(url)
+    assert (await billing._close_link(ns, record))["pending"] == record["pending"]
+
+
+async def test_closing_a_link_already_gone_is_not_an_error(http: httpx.AsyncClient, square):
+    ns, headers = await _namespace()
+    await http.post("/v1/account/checkout", headers=headers)
+    record = await billing._get(ns)
+    square.links.clear()
+    assert "pending" not in await billing._close_link(ns, record)

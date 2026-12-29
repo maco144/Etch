@@ -31,10 +31,13 @@ from collections import deque
 from threading import Lock
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
+from . import plans
+from .auth import AuthContext, optional_auth
 from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_payload_binding
 from .chain_manager import get_chain_manager
 from .db import get_session
@@ -336,12 +339,19 @@ def _event_to_receipt(record: RecordEntry) -> AssentReceipt:
 # ---------------------------------------------------------------------------
 
 @assent_router.post("/v1/assent/stamp", summary="Commit an assent event (anonymous)")
-async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
+async def stamp_event(
+    event: AssentEvent, request: Request, auth: AuthContext | None = Depends(optional_auth),
+) -> AssentReceipt:
     """
     Anonymously append an Etch Assent event to the ``assent/public`` namespace.
 
     No API key required. Rate limited per client IP. PDF contents never hit this
     endpoint — only hashes and event metadata.
+
+    Optionally, a namespace key on the first event makes the document that namespace's:
+    its finalize then counts as one approval in the namespace's month (etch.plans), and a
+    namespace with none left this month gets 402 for a new document. The event itself is
+    the same either way, and nothing about the namespace goes on the chain.
     """
     if event.kind != "assent.event":
         raise HTTPException(status_code=422, detail="kind must be 'assent.event'")
@@ -391,10 +401,39 @@ async def stamp_event(event: AssentEvent, request: Request) -> AssentReceipt:
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
 
+    owner = auth.namespace_id if auth and starts_document else None
     # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
     # event_index both pass the check, and a leaf whose save failed would stay in the chain.
     async with get_chain_manager().write_lock(ASSENT_NAMESPACE_ID):
-        return await _commit_event(event)
+        if owner:
+            await _claim_for(owner, event.document_id)
+        try:
+            receipt = await _commit_event(event)
+        except BaseException:
+            if owner:
+                await plans.unclaim_document(event.document_id)
+            raise
+        if event.event_type == "finalized":
+            try:
+                await plans.count_approval(event.document_id)
+            except Exception as exc:  # the leaf is saved and can't be undone, so this is only logged
+                logger.warning(f"[Etch] Assent approval count for {event.document_id} failed: {exc!r}")
+        return receipt
+
+
+async def _claim_for(owner: str, document_id: str) -> None:
+    """Before any leaf: refuse a namespace with nothing left, and record that it owns the document."""
+    try:
+        if not await plans.has_allowance_left(owner):
+            raise HTTPException(status_code=402, detail="This namespace has no Assent approvals left this month")
+        await plans.claim_document(document_id, owner)
+    except HTTPException:
+        raise
+    except IntegrityError as exc:  # already started; _commit_event would refuse event_index 0 anyway
+        raise HTTPException(status_code=409, detail=f"document {document_id} already exists") from exc
+    except Exception as exc:
+        logger.warning(f"[Etch] Assent claim of {document_id} for {owner} failed: {exc!r}")
+        raise HTTPException(status_code=503, detail="Database unavailable") from exc
 
 
 async def _commit_event(event: AssentEvent) -> AssentReceipt:

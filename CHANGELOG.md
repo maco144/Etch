@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Namespace plans and Assent approval counts.** A namespace key may be sent with a document's first Assent stamp;
+  its finalize then counts as one approval in that namespace's month. Each namespace has a plan with a monthly
+  allowance (`etch/plans.py`, placeholder numbers). `GET /v1/account` shows it. Anonymous Assent and all
+  verification work as before. The operator sets plans with `etch-billing`.
+- **Square checkout, switched off.** `etch/billing.py` sells the paid plan through Square's hosted checkout once the
+  `SQUARE_*` settings and `ETCH_SALES_OPEN=1` are set; until then nothing changes. See `docs/BILLING.md`.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
   write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
 
