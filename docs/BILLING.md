@@ -70,8 +70,13 @@ How it stays safe:
   at every sweep for as long as it stays unfound, since Square may still be charging the card. After 10 minutes it
   raises an alarm. The customer can still cancel: Etch says `ending`, raises an alarm for you to cancel it in
   Square, and cancels it itself as soon as it finds it.
-- Alarms are log lines at `CRITICAL` that start with `Billing ALARM:`, one per namespace and cause. Point your log
-  alerting at them before opening sales.
+- Alarms are log lines at `CRITICAL` from the `etch.billing` logger that start with `Billing ALARM:`, one per
+  namespace and cause. They name only the namespace and Square ids (payment, dispute). Before opening sales,
+  install `deploy/etch-billing-alarms.timer` (how: the top of its `.service`). Every 5 minutes it reads etch's
+  `docker compose logs` and sends each new alarm once through rising-services' `/opt/services/.alert.sh`
+  (`alert_send`); a log it can't read is an alarm too. Its first run sends every alarm still in the log. An alarm
+  logged in the last 5 minutes before the container is recreated is lost from the log, so run the check (`sudo
+  systemctl start etch-billing-alarms`) before a deploy recreates it.
 - `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
   `assent.to` (any subdomain, case, port, trailing dot or look-alike dot), has a user part (`https://etch.locker@…`)
   or can't be read as a plain `http(s)://host` address, so sandbox can't run on the public site by accident.

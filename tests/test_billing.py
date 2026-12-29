@@ -390,6 +390,8 @@ async def test_a_subscription_never_found_is_looked_for_alarmed_and_can_be_cance
     assert len(_alarms(caplog)) == 1                            # within the hour, once
     res = await http.post("/v1/account/cancel", headers=headers)
     assert res.status_code == 200 and res.json()["state"] == "ending"
+    said = _alarms(caplog)                                      # these go to Alex: namespace and payment only
+    assert len(said) == 2 and all(ns in m and payment["id"] in m and payment["customer_id"] not in m for m in said)
     await _age(ns, paid_at=40 * 86400)
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "free"

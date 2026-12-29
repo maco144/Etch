@@ -213,7 +213,10 @@ def _price() -> dict[str, Any]:
 
 
 def _alarm(record: Record, key: str, message: str, *args: Any) -> None:
-    """Something an operator must look at in Square. Logged once per namespace and *key*."""
+    """
+    Something an operator must look at in Square. Logged once per namespace and *key*;
+    deploy/etch-billing-alarms.sh sends it to Alex, so name only the namespace and Square ids, never customer data.
+    """
     if key not in record.get("alarms", []):
         record["alarms"] = [*record.get("alarms", []), key]
         logger.critical("Billing ALARM: " + message, *args)
@@ -355,7 +358,7 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
             # Square may be charging them).
             if time.time() - record["paid_at"] > FIND_SECONDS:
                 _alarm(record, f"no-subscription:{record['payment_id']}", "%s: payment %s has no subscription in Square; find it, or "
-                       "cancel what charges customer %s", ns, record["payment_id"], record.get("customer_id"))
+                       "cancel what charges that payment's customer", ns, record["payment_id"])
             ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
             live = "ending" if record.get("cancel_asked") else "active"
             record.update(state=live if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
@@ -440,7 +443,7 @@ async def cancel(ns: str) -> Record | None:
         if not record.get("subscription_id"):
             # Cancelled as soon as the sweep finds it; until then an operator must look.
             _alarm(record, f"cancel-unfound:{record['payment_id']}", "%s asked to cancel, but its subscription isn't found; cancel it in "
-                   "Square (customer %s)", ns, record.get("customer_id"))
+                   "Square (payment %s)", ns, record["payment_id"])
             await _save(ns, {**record, "cancel_asked": True})
             return await _sync_locked(ns)
         await _cancel_by_id(record["subscription_id"])
