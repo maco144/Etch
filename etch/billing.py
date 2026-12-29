@@ -583,9 +583,11 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
     first = await _first_paid_by(payment_id)
     for ns in [first] if first else await _paid_by(payment_id, await _load()):
         async with lock(ns):
-            record = await _get(ns)
+            # Synced first, so a payment claimed but not yet saved is placed before it is judged.
+            record = await _sync_locked(ns)
             if not record:
                 continue
+            before = dict(record)
             # A first payment is this purchase's only if it is the record's; a renewal is matched
             # through the record's own subscription, so it is always this purchase's.
             current = not first or record.get("payment_id") == payment_id
@@ -596,17 +598,19 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
                 if current:
                     record["disputed"] = dispute_id
             elif state not in SETTLED_DISPUTES:
-                _alarm(record, f"dispute:{dispute_id}", "%s: chargeback %s opened on payment %s (%s); answer it in "
+                _alarm(record, f"open-dispute:{dispute_id}", "%s: chargeback %s opened on payment %s (%s); answer it in "
                        "Square by %s. The plan stays on unless it is lost", ns, dispute_id, payment_id,
                        dispute.get("reason"), dispute.get("due_at"))
             if record.get("disputed") == dispute_id and state not in LOST_DISPUTES:
-                # Ended by an earlier version while the dispute was still open: give the plan back.
+                # Ended by an earlier version while the dispute was still open: the plan follows Square again.
                 del record["disputed"]
                 _alarm(record, f"undisputed:{dispute_id}", "%s: the plan was ended by chargeback %s before it was "
-                       "lost, and is back on; check that subscription %s still renews in Square",
+                       "lost and now follows Square again, but subscription %s was cancelled then, so it runs only to "
+                       "its paid-through date; tell the customer or restart it in Square",
                        ns, dispute_id, record.get("subscription_id"))
-            await _save(ns, record)
-            await _sync_locked(ns)
+            if record != before:
+                await _save(ns, record)
+                await _sync_locked(ns)
 
 
 async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]:

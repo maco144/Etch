@@ -457,11 +457,14 @@ async def test_a_plan_ended_by_a_chargeback_still_open_comes_back(http, square, 
     await plans.set_plan(ns, "free")
     record["tier"] = "free"
     await billing._save(ns, record)
+    sub = next(iter(square.subs.values()))
+    sub["canceled_date"] = sub["charged_through_date"]                   # which that version also did
     await billing.sweep()
     acct = await _account(http, headers)
-    assert (acct["plan"], acct["billing"]["state"]) == ("pro", "active")
+    assert (acct["plan"], acct["billing"]["state"], acct["billing"]["until"]) == ("pro", "ending", sub["canceled_date"])
     assert "disputed" not in await billing._get(ns)
-    assert len(_alarms(caplog)) == 1                                     # look at the subscription in Square
+    alarms = _alarms(caplog)                                             # the answer-by date, and the subscription
+    assert len(alarms) == 2 and dispute["due_at"] in alarms[0] and "paid-through" in alarms[1]
 
 
 @pytest.mark.parametrize("money", [{"amount": 1, "currency": "JPY"}, {"amount": 1900, "currency": "JPY"},

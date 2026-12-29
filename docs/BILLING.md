@@ -74,10 +74,11 @@ How it stays safe:
     cancelled. Buying again later gives a new plan as usual.
   - `WON` or `INQUIRY_CLOSED`: nothing changes.
 
-  A dispute about an earlier purchase (a first payment that is no longer the namespace's) raises its alarms but
-  leaves the plan of a newer purchase alone. A namespace an earlier version ended for a dispute still open comes
-  back from Square at the next sweep, with an alarm: Etch then cancelled its subscription, so check in Square that
-  it still renews. The sweep lists Square's disputes and reads open ones again every hour, so a lost webhook is
+  A dispute on the first payment of an earlier purchase raises its alarms but leaves the plan of a newer purchase
+  alone. A dispute on a renewal of an earlier purchase's subscription is not matched to the namespace at all and
+  raises no alarm: follow those in the Square dashboard. A namespace an earlier version ended for a dispute still
+  open follows Square again at the next sweep, with an alarm: Etch cancelled its subscription then, so the plan runs
+  only to its paid-through date unless you restart it in Square. The sweep lists Square's disputes and reads open ones again every hour, so a lost webhook is
   caught within the hour.
 - A paid checkout whose subscription Etch can't find keeps the plan for 31 days from the payment and is looked for
   at every sweep for as long as it stays unfound, since Square may still be charging the card. After 10 minutes it
