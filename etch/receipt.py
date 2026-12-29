@@ -17,6 +17,10 @@ one), passed as ``--root``, shows that event's entry is the one Etch had then; t
 to it. The approver's name and key come from the file: ``--key`` checks the key against a fingerprint you hold.
 Whose key it is rests on whoever confirmed the approver's enrollment code.
 
+Events stamped since Etch hashed signer emails carry only ``email_hash``, keyed with a salt only Etch holds. The
+file keeps the approver's hash as Etch gave it at export, but nothing offline can link it to the email, so for
+those events the email comes from the file unchecked and the match rests on the name and the passkey.
+
 The file contains the signed PDF in the clear, so it is written readable by this user only.
 """
 from __future__ import annotations
@@ -39,6 +43,7 @@ from .assent_agent import (
     AssentError,
     _approval,
     _client,
+    _email_hash,
     _get_chain,
     _get_proof,
     _urls,
@@ -52,7 +57,8 @@ FORMAT = "etch-assent-receipt/1"
 ABOUT = ("Check with `etch-assent-receipt verify <file> --key <approver key sha256>`; it needs no network. It shows "
          "this file and Etch's records agree. Etch publishes no root elsewhere, so it can't rule out a rewritten chain; "
          "a root saved separately right after an event covers that event's entry. That the key is the approver's "
-         "rests on whoever confirmed their enrollment code.")
+         "rests on whoever confirmed their enrollment code. On events with an email hash, the email is from this "
+         "file and can't be checked offline.")
 
 
 def _sha256(data: bytes) -> str:
@@ -91,6 +97,11 @@ def verify_receipt(receipt: dict[str, Any], root: str | None = None, key: str | 
         return {"ok": False, "problems": [f"not a readable receipt ({type(exc).__name__}: {exc})"]}
 
 
+def _hashed(event: dict[str, Any]) -> bool:
+    """Stamped since Etch hashed signer emails: the event names ``email_hash``, not the email."""
+    return "email_hash" in (event.get("signer") or {})
+
+
 def _verify(receipt: dict[str, Any], root: str | None, key: str | None) -> dict[str, Any]:
     if receipt.get("format") != FORMAT:
         return {"ok": False, "problems": [f"not an {FORMAT} file"]}
@@ -113,7 +124,9 @@ def _verify(receipt: dict[str, Any], root: str | None, key: str | None) -> dict[
         problems.append("the approver's public key does not match its fingerprint")
     if key and key != approver.key_sha256:
         problems.append("the approver's key is not the one you gave with --key")
-    signature = next((e for e in plain if e["event_type"] == "signed" and signed_by(approver, e, sent)), None)
+    email_hash = receipt.get("approver_email_hash")  # from Etch at export; offline it can't be tied to the email
+    signature = next((e for e in plain if e["event_type"] == "signed" and signed_by(approver, e, sent, email_hash)),
+                     None)
     if signature is None:
         problems.append(f"no event is signed with {approver.name}'s passkey over the document sent")
 
@@ -129,6 +142,7 @@ def _verify(receipt: dict[str, Any], root: str | None, key: str | None) -> dict[
                      "key_sha256": approver.key_sha256},
         "signed_record_id": signature["id"] if signature else None,
         "root_checked": bool(root), "root_event": root_event, "key_checked": bool(key),
+        "email_checked": signature is not None and not _hashed(signature),
     }
 
 
@@ -158,10 +172,12 @@ async def export_receipt(
         chain = await _get_chain(client, api_url, document_id)
         events = [{"event": e, "proof": (await _get_proof(client, api_url, e, document_id))[0]}
                   for e in chain["events"]]
+        hashed = any(_hashed(item["event"]) for item in events if item["event"]["event_type"] == "signed")
+        email_hash = await _email_hash(client, api_url, req.approver_email) if hashed else None
     finally:
         if owns:
             await client.aclose()
-    _approval(req, [item["event"] for item in events])  # raises NotApproved if the approver didn't sign
+    _approval(req, [item["event"] for item in events], email_hash)  # raises NotApproved if the approver didn't sign
     try:
         approver = get_approver(req.approver_email)
     except ApproverError as exc:
@@ -173,6 +189,7 @@ async def export_receipt(
         "title": req.title,
         "signed_pdf": base64.b64encode(pdf_path.read_bytes()).decode(),
         "approver": asdict(approver),
+        **({"approver_email_hash": email_hash} if email_hash else {}),
         "events": events,
         "about": ABOUT,
     }
@@ -191,9 +208,10 @@ def report(result: dict[str, Any]) -> str:
         return "\n".join([*(f"problem     {p}" for p in result["problems"]),
                           "", "FAILED: this receipt was altered or is incomplete"])
     a = result["approver"]
+    unchecked = "" if result["email_checked"] else " (email not checked)"
     lines = [
         f"OK: {result['title'] or 'document'} ({result['document_id']})",
-        f"approved    {a['name']} <{a['email']}>, {a['organization']}, with a fingerprint, face or PIN check",
+        f"approved    {a['name']} <{a['email']}>{unchecked}, {a['organization']}, with a fingerprint, face or PIN check",
         f"  passkey   key sha256 {a['key_sha256']}",
         f"  signed    this document id and the document sent, sha256 {result['sent_sha256']}",
         f"signed PDF  sha256 {result['signed_pdf_sha256']}, the finalized document",
@@ -213,6 +231,10 @@ def report(result: dict[str, Any]) -> str:
     else:
         lines.append(f"The approver's name and key come from this file. Compare the key sha256 with one you have "
                      f"from {a['name']}, or pass it with --key.")
+    if not result["email_checked"]:
+        lines.append(f"The email <{a['email']}> comes from this file and is not checked offline: the signed event "
+                     "holds only Etch's salted hash of it, and only Etch has the salt. This rests on the name, the "
+                     "passkey and the key's fingerprint.")
     lines.append(f"That the key is {a['name']}'s rests on whoever confirmed their enrollment code.")
     return "\n".join(lines)
 

@@ -12,9 +12,11 @@ import pytest
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from etch import assent_agent as agent
+from etch import assent_api
 from etch import receipt as receipt_mod
+from etch.passkey import STATEMENT_TYPE_V1
 
-from .test_approvers import _ask, new_key, register, sign_request
+from .test_approvers import DANA, _ask, new_key, register, sign_request
 from .test_assent_agent import http  # noqa: F401
 
 
@@ -22,16 +24,39 @@ async def _export(client, req, path):
     return await receipt_mod.export_receipt(req.document_id, path, api_url="http://testserver", client=client)
 
 
-@pytest.fixture
-async def exported(http, tmp_path):  # noqa: F811
+async def _signed_receipt(http, tmp_path, monkeypatch, plain=False):  # noqa: F811
+    """Dana approves and the sender exports. ``plain``: stamped before Etch hashed signer emails, so the event
+    and the passkey statement name the email itself."""
     client, _ = http
     key = new_key()
     await register(client, key)
     req = await _ask(client)
-    await sign_request(client, req, key)
+    if plain:
+        with monkeypatch.context() as old_server:
+            old_server.setattr(assent_api, "_hash_signer_email", lambda signer: signer)
+            await sign_request(client, req, key, statement={
+                "type": STATEMENT_TYPE_V1, "document_id": req.document_id, "document_hash": req.document_hash,
+                "name": DANA[0], "email": DANA[1]})
+    else:
+        await sign_request(client, req, key)
     path = tmp_path / "out" / "receipt.json"
     result = await _export(client, req, path)
     return result, json.loads(path.read_text()), path
+
+
+@pytest.fixture
+async def exported(http, tmp_path, monkeypatch):  # noqa: F811
+    return await _signed_receipt(http, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+async def exported_plain(http, tmp_path, monkeypatch):  # noqa: F811
+    return await _signed_receipt(http, tmp_path, monkeypatch, plain=True)
+
+
+@pytest.fixture(params=["hashed", "plain"])
+async def exported_either(request, http, tmp_path, monkeypatch):  # noqa: F811
+    return await _signed_receipt(http, tmp_path, monkeypatch, plain=request.param == "plain")
 
 
 @pytest.fixture
@@ -50,6 +75,13 @@ class TestExport:
         assert data["format"] == receipt_mod.FORMAT
         assert [e["event"]["event_type"] for e in data["events"]] == ["uploaded", "created", "signed", "finalized"]
         assert "public_key" in data["approver"] and "signed_pdf" in data
+        assert data["approver_email_hash"] == _signed(data)["signer"]["email_hash"]
+        assert "email" not in _signed(data)["signer"]
+
+    async def test_old_plain_email_event(self, exported_plain):
+        result, data, _ = exported_plain
+        assert result["ok"] and result["email_checked"]
+        assert _signed(data)["signer"]["email"] == "dana@example.com" and "approver_email_hash" not in data
 
     async def test_never_overwrites(self, http, exported):  # noqa: F811
         client, _ = http
@@ -115,6 +147,12 @@ def edit_event(data):
     data["approver"]["name"] = "Mallory"
 
 
+def edit_email(data):
+    signer = _signed(data)["signer"]
+    field = "email_hash" if "email_hash" in signer else "email"
+    signer[field] = data["approver_email_hash"] = data["approver"]["email"] = "mallory@example.com"
+
+
 def edit_committed_event(data):
     proof = next(e["proof"] for e in data["events"] if e["event"]["event_type"] == "signed")
     proof["event_json"] = proof["event_json"].replace("Dana Ruiz", "Mallory")
@@ -135,17 +173,25 @@ class TestVerify:
         out = capsys.readouterr().out
         assert out.startswith("OK:") and "Dana Ruiz" in out
         assert "saved separately" in out and "enrollment code" in out
+        assert "is not checked offline" in out and "(email not checked)" in out
+
+    async def test_old_plain_event_passes_offline_with_its_email_checked(self, exported_plain, offline, capsys):
+        _, _, path = exported_plain
+        assert receipt_mod.main(["verify", str(path)]) == 0
+        out = capsys.readouterr().out
+        assert out.startswith("OK:") and "dana@example.com" in out and "not checked" not in out
 
     @pytest.mark.parametrize("tamper, why", [
         (change_pdf, "signed PDF is not the finalized document"),
         (other_passkey, "no event is signed with Dana Ruiz's passkey"),
         (edit_event, "not the event the chain committed to"),
+        (edit_email, "not the event the chain committed to"),
         (edit_committed_event, "not the event the chain committed to"),
         (drop_event, "out of order"),
         (other_record_id, "names a different record"),
-    ], ids=["changed-pdf", "other-passkey", "edited-event", "edited-committed-event", "dropped-event", "record-id"])
-    async def test_tampering_fails(self, exported, offline, tmp_path, capsys, tamper, why):
-        _, data, _ = exported
+    ], ids=["changed-pdf", "other-passkey", "edited-event", "edited-email", "edited-committed-event", "dropped-event", "record-id"])
+    async def test_tampering_fails(self, exported_either, offline, tmp_path, capsys, tamper, why):
+        _, data, _ = exported_either
         bad = copy.deepcopy(data)
         tamper(bad)
         result = receipt_mod.verify_receipt(bad)
