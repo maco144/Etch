@@ -267,7 +267,9 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
   stored, and refuses (422) an event that brings its own `email_hash`. With no salt set it refuses
   any event with an email (503). `POST /v1/assent/email-hash` returns the same hash, so the passkey
   statement and a sender checking its approver can name it. The salt is never in the repo: without
-  it nobody can test guessed emails against the chain offline. Events stamped before this keep the
+  it nobody can test guessed emails against the chain offline. Online guessing is capped at 30 per IP
+  per hour, one count shared by `/email-hash` and every stamp that carries an email (its receipt
+  returns the hash too). Events stamped before this keep the
   plain `email` and a `/1` statement naming it; they are left as they are, and both still verify
 - **What that does not prove.** The signer types their own name and email. The chain proves what was
   entered and that it hasn't changed, not that it was true
