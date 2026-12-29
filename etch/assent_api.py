@@ -17,7 +17,8 @@ mirrors the key read surfaces for ``assent/public`` only:
     GET  /v1/assent/verify?hash={sha256_hex}    — find events by document hash
     POST /v1/assent/email-hash                  — the salted hash stored in place of a signer email
 
-Rate limit: 20 writes per IP per hour (in-memory sliding window).
+Rate limits per IP per hour (in-memory sliding window): 30 new documents, 600 follow-on events, and 30 email
+hashes, counting both /email-hash and every stamp that carries a signer email.
 
 Deployment note: run with ``uvicorn --workers 1``. The limiter is per-process,
 so multiple workers multiply the effective cap.
@@ -411,7 +412,7 @@ async def stamp_event(
         raise HTTPException(status_code=413, detail="event payload too large")
 
     if event.signer:
-        event = event.model_copy(update={"signer": _hash_signer_email(event.signer)})
+        event = event.model_copy(update={"signer": _hash_signer_email(event.signer, request)})
 
     # A passkey signature that doesn't verify must never reach a chain that can't be corrected. Events with
     # method "webauthn" and no `passkey` still pass: tabs opened before this shipped send those. A statement
@@ -445,9 +446,10 @@ async def stamp_event(
         return receipt
 
 
-def _hash_signer_email(signer: dict[str, Any]) -> dict[str, Any]:
+def _hash_signer_email(signer: dict[str, Any], request: Request) -> dict[str, Any]:
     """The signer as stored: ``email`` swapped for ``email_hash``. Only Etch makes the hash, so a client
-    cannot put a hash of its own on the chain."""
+    cannot put a hash of its own on the chain. The receipt hands the hash back, so this counts as an email-hash
+    lookup: it shares the per-IP count of ``/v1/assent/email-hash``, and the two can't be added up."""
     if "email_hash" in signer:
         raise HTTPException(status_code=422, detail="send signer.email; Etch stores only its salted hash")
     signer = dict(signer)
@@ -462,6 +464,7 @@ def _hash_signer_email(signer: dict[str, Any]) -> dict[str, Any]:
     # Tabs opened before /2 shipped send one: tell them to reload rather than call it a bad signature.
     if statement_type(signer.get("passkey")) not in (None, STATEMENT_TYPE):
         raise HTTPException(status_code=422, detail="this page is out of date: reload it and sign again")
+    _check_email_hash_rate(request)
     signer["email_hash"] = _email_hash_or_503(email)
     return signer
 
@@ -483,6 +486,12 @@ def _check_rate(request: Request, starts_document: bool) -> None:
             detail=f"Rate limit: max {what} per IP per hour",
             headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
         )
+
+
+def _check_email_hash_rate(request: Request) -> None:
+    if not _email_hash_limiter.check(_client_ip(request)):
+        raise HTTPException(status_code=429, detail=f"Rate limit: max {EMAIL_HASHES_PER_WINDOW} email hashes per IP "
+                            "per hour", headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)})
 
 
 async def _claim_for(owner: str, document_id: str) -> None:
@@ -507,9 +516,7 @@ async def get_email_hash(body: EmailHashRequest, request: Request) -> EmailHashR
 
     Anyone can ask, so this is a guessing oracle for the hashes on the chain; the tight per-IP limit (the same as
     for new documents) is what keeps guessing slow."""
-    if not _email_hash_limiter.check(_client_ip(request)):
-        raise HTTPException(status_code=429, detail=f"Rate limit: max {EMAIL_HASHES_PER_WINDOW} email hashes per IP "
-                            "per hour", headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)})
+    _check_email_hash_rate(request)
     return EmailHashResponse(email_hash=_email_hash_or_503(body.email))
 
 

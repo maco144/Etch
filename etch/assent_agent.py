@@ -628,6 +628,19 @@ async def _email_hash(client: httpx.AsyncClient, api_url: str, email: str) -> st
     return res.json()["email_hash"]
 
 
+def has_email_hash(event: dict[str, Any]) -> bool:
+    """Stamped since Etch hashed signer emails: the signer names ``email_hash``, not the email."""
+    return "email_hash" in (event.get("signer") or {})
+
+
+async def approver_email_hash(client: httpx.AsyncClient, api_url: str, req: SignatureRequest,
+                              events: list[dict[str, Any]]) -> str | None:
+    """Etch's hash of the approver's email, for ``_approval``. Only events stamped since emails were hashed need it;
+    older ones carry the email itself."""
+    hashed = any(e.get("event_type") == "signed" and has_email_hash(e) for e in events)
+    return await _email_hash(client, api_url, req.approver_email) if req.approver_email and hashed else None
+
+
 def _approval(req: SignatureRequest, events: list[dict[str, Any]], email_hash: str | None) -> dict[str, Any] | None:
     """The signature by the approver this went to. None if it went to nobody in particular; raises if missing.
 
@@ -709,10 +722,8 @@ async def fetch_signed(
                                   "Do not rely on this signature.")
             signature["signer_on_chain"] = bool(on_chain)
             signature["passkey"] = _passkey_summary(event)
-        # Only events stamped since emails were hashed need Etch's hash; older ones carry the email itself.
-        hashed = any("email_hash" in (by_id[s["record_id"]].get("signer") or {}) for s in status["signatures"])
-        email_hash = await _email_hash(client, api_url, req.approver_email) if req.approver_email and hashed else None
-        approved_by = _approval(req, [by_id[s["record_id"]] for s in status["signatures"]], email_hash)
+        signed = [by_id[s["record_id"]] for s in status["signatures"]]
+        approved_by = _approval(req, signed, await approver_email_hash(client, api_url, req, signed))
     finally:
         if owns:
             await client.aclose()
