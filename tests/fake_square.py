@@ -113,7 +113,8 @@ class FakeSquare(httpx.AsyncBaseTransport):
         """The buyer's bank opens a chargeback on *payment*."""
         i = self._id("dispute")
         self.disputes[i] = {"id": i, "state": "EVIDENCE_REQUIRED", "reason": "NOT_AS_DESCRIBED",
-                            "disputed_payment": {"payment_id": payment["id"]}, "amount_money": payment["amount_money"]}
+                            "disputed_payment": {"payment_id": payment["id"]}, "amount_money": payment["amount_money"],
+                            "due_at": day(7) + "T00:00:00Z"}
         return self.disputes[i]
 
     def renew(self, sub, paid=True):

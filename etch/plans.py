@@ -124,6 +124,9 @@ def main(argv: list[str] | None = None) -> None:
     sa = sub.add_parser("set-allowance", help="approvals per month, or 'plan' for the plan's own number")
     sa.add_argument("namespace_id")
     sa.add_argument("approvals")
+    sb = sub.add_parser("attach-subscription", help="a paid checkout's Square subscription, found by hand")
+    sb.add_argument("namespace_id")
+    sb.add_argument("subscription_id")
     args = p.parse_args(argv)
 
     async def run() -> None:
@@ -133,6 +136,9 @@ def main(argv: list[str] | None = None) -> None:
             await set_plan(args.namespace_id, args.plan)
         elif args.cmd == "set-allowance":
             await set_allowance(args.namespace_id, None if args.approvals == "plan" else int(args.approvals))
+        elif args.cmd == "attach-subscription":
+            from . import billing
+            print(json.dumps(await billing.attach(args.namespace_id, args.subscription_id)))
         print(json.dumps(await account_summary(args.namespace_id)))
 
     asyncio.run(run())
