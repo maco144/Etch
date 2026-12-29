@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   an email is refused), keep a safe copy of it out of the repo, and never change it. `docker-compose.yml` passes it on. Passkeys now sign an `etch-assent-passkey/2` statement naming the hash; one naming the
   plain email is refused. The typed name stays. Events from before keep their email and still verify.
   New `POST /v1/assent/email-hash`; `fetch_signed` uses it to recognise an approver.
+- **The approval replay verifiers hold a `/2` passkey statement to the Assent event's `email_hash`.**
+  `examples/plc_approval/verify.py` and `site/approval/verify.js` took whatever hash the statement named. The gateway
+  now keeps the event's hash in its signed `approved` record (`signer.email_hash`), and both verifiers require the
+  statement to name it, as `etch/passkey.py` does.
   It allows 30 per IP per hour, and a stamp carrying an email counts against the same 30, since its receipt
   returns the hash too.
 

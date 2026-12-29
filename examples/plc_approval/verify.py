@@ -57,17 +57,17 @@ def signature_ok(public_b64url: str, message: str, signature_b64: str) -> bool:
         return False
 
 
-def _statements(passkey: dict[str, str], approver: dict, document_id: str, document_sha256: str) -> list[dict]:
+def _statements(approver: dict, email_hash: str | None, document_id: str, document_sha256: str) -> list[dict]:
     """What the approver's device may have signed. Since /2 the statement names Etch's salted hash of the email,
-    which nobody without Etch's salt can recompute; the registered key is what says who signed."""
-    said = json.loads(passkey["statement"])
+    which nobody without Etch's salt can recompute, so it must be the hash on the Assent event (``email_hash``, as
+    the gateway's signed ``approved`` record keeps it), like etch/passkey.py; the registered key says who signed."""
     common = {"document_id": document_id, "document_hash": document_sha256, "name": approver["name"]}
-    hashed = said.get("email_hash") if isinstance(said, dict) else None
     return [{"type": "etch-assent-passkey/1", **common, "email": approver["email"]},
-            *([{"type": "etch-assent-passkey/2", **common, "email_hash": hashed}] if isinstance(hashed, str) else [])]
+            *([{"type": "etch-assent-passkey/2", **common, "email_hash": email_hash}] if email_hash else [])]
 
 
-def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str, document_sha256: str) -> bool:
+def passkey_ok(passkey: dict[str, str] | None, approver: dict, email_hash: str | None, document_id: str,
+               document_sha256: str) -> bool:
     """Did the registered approver's own device sign this document, after a fingerprint, face or PIN check?
 
     The gateway never holds that device's key, so not even whoever runs the gateway can make this up.
@@ -76,7 +76,7 @@ def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str,
         client_data, authenticator = (base64.b64decode(passkey[k]) for k in ("client_data_json", "authenticator_data"))
         client = json.loads(client_data)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(passkey["statement"].encode()).digest()).rstrip(b"=")
-        if (json.loads(passkey["statement"]) not in _statements(passkey, approver, document_id, document_sha256)
+        if (json.loads(passkey["statement"]) not in _statements(approver, email_hash, document_id, document_sha256)
                 or client["type"] != "webauthn.get" or client["challenge"] != challenge.decode()
                 or authenticator[32] & 0x05 != 0x05):  # present, and checked by the device
             return False
@@ -139,8 +139,8 @@ def check_write(written: dict, history: list[dict], times: dict[str, float], app
         problems.append("the program released is not the program that was approved")
     # The approver on record when this was sent out. Once there is one, nobody else's signature will do.
     approver = approver_for(cid, history)
-    if approver and not passkey_ok(files.get("approver_passkey"), approver, requested["document_id"],
-                                   requested["document_sha256"]):
+    if approver and not passkey_ok(files.get("approver_passkey"), approver, (approved.get("signer") or {}).get(
+            "email_hash"), requested["document_id"], requested["document_sha256"]):
         problems.append(f"it was not signed with {approver['name']}'s registered passkey")
     proof = files["assent_proof"]
     problems += [f"Assent proof: {p}" for p in proof_problems(proof, sha256(signed))]

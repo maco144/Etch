@@ -108,20 +108,25 @@ def _code_cases():
     yield case(lambda e: next(iter(e["approvals"].values())).update(approver_passkey=None))
 
 
+def browser_verify(tmp_path, cases, root, buttons=()):
+    """Run the page's checker in Node: {out: problems per case, page: each tampering button's file}."""
+    script = tmp_path / "run.mjs"
+    # A copy named .mjs, because Node treats a bare .js file as CommonJS.
+    shutil.copy(PAGE / "verify.js", tmp_path / "verify.mjs")
+    script.write_text(RUN % json.dumps("./verify.mjs"))
+    run = subprocess.run(["node", script], input=json.dumps({"cases": cases, "root": root, "buttons": list(buttons)}),
+                         capture_output=True, text=True, check=False)
+    assert run.returncode == 0, run.stderr
+    return json.loads(run.stdout)
+
+
 @pytest.mark.parametrize(("cases", "root", "buttons"), [
     (_cases, ROOT, ["number", "signer", "remove"]), (_code_cases, CODE_ROOT, ["code", "signer", "remove"])],
     ids=["oven", "code"])
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node to run the page's checker")
 def test_browser_checker_agrees_with_python(tmp_path, cases, root, buttons):
     cases = list(cases())
-    script = tmp_path / "run.mjs"
-    # A copy named .mjs, because Node treats a bare .js file as CommonJS.
-    shutil.copy(PAGE / "verify.js", tmp_path / "verify.mjs")
-    script.write_text(RUN % json.dumps("./verify.mjs"))
-    run = subprocess.run(["node", script], input=json.dumps({"cases": cases, "root": root, "buttons": buttons}), capture_output=True,
-                         text=True, check=False)
-    assert run.returncode == 0, run.stderr
-    got = json.loads(run.stdout)
+    got = browser_verify(tmp_path, cases, root, buttons)
     for case, theirs in zip(cases, got["out"], strict=True):
         assert theirs == verify(case, root)["problems"]
     assert got["out"][0] == [] and all(got["out"][1:])

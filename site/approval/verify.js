@@ -60,16 +60,17 @@ function derToRaw(der) {
 }
 
 /** Did the registered approver's own device sign this document, after a fingerprint, face or PIN check? */
-async function passkeyOk(passkey, approver, documentId, documentSha256) {
+async function passkeyOk(passkey, approver, emailHash, documentId, documentSha256) {
   try {
     const [clientData, authenticator] = [bytes(passkey.client_data_json), bytes(passkey.authenticator_data)];
     const client = parse(new TextDecoder().decode(clientData));
     const said = parse(passkey.statement);
-    // Since /2 the statement names Etch's salted hash of the email, which only Etch can recompute;
-    // the registered key is what says who signed. Mirrors _statements in examples/plc_approval/verify.py.
+    // Since /2 the statement names Etch's salted hash of the email, which only Etch can recompute, so it must be
+    // the hash on the Assent event (kept in the gateway's signed approved record); the registered key says who signed.
+    // Mirrors _statements in examples/plc_approval/verify.py.
     const common = { document_id: documentId, document_hash: documentSha256, name: approver.name };
-    const expected = said && said.type === "etch-assent-passkey/2" && typeof said.email_hash === "string"
-      ? { type: "etch-assent-passkey/2", ...common, email_hash: said.email_hash }
+    const expected = said && said.type === "etch-assent-passkey/2" && typeof emailHash === "string" && emailHash
+      ? { type: "etch-assent-passkey/2", ...common, email_hash: emailHash }
       : { type: "etch-assent-passkey/1", ...common, email: approver.email };
     const challenge = btoa(String.fromCharCode(...(await digest(passkey.statement))))
       .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -140,7 +141,8 @@ async function writeProblems(written, history, times, approvals) {
   if (proposal.after_sha256 !== written.after_sha256)
     problems.push("the program released is not the program that was approved");
   const approver = approverFor(written.change_id, history);
-  if (approver && !(await passkeyOk(files.approver_passkey, approver, requested.document_id, requested.document_sha256)))
+  if (approver && !(await passkeyOk(files.approver_passkey, approver, approved.signer?.email_hash, requested.document_id,
+      requested.document_sha256)))
     problems.push(`it was not signed with ${approver.name}'s registered passkey`);
   const proof = files.assent_proof;
   problems.push(...(await proofProblems(proof, signedHash)).map((p) => `Assent proof: ${p}`));
