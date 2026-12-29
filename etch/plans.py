@@ -23,7 +23,7 @@ from .models import AssentDocument, Namespace
 # number of documents while its count is still 0 and finish them all.
 OPEN_DOCUMENT_HOLD = timedelta(days=30)
 
-# The one place prices and allowances live. PLACEHOLDERS until Alex sets them.
+# The one place prices and allowances live, as Alex set them on 2026-12-28. Sales stay closed until ETCH_SALES_OPEN=1.
 PLANS: dict[str, dict] = {
     "free": {"name": "Free", "approvals_per_month": 10, "price_cents": None},
     "pro": {"name": "Pro", "approvals_per_month": 500, "price_cents": 1900},  # US cents per month
