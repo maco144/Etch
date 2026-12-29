@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   stay on and one alarm names the subscription and the candidates. "Closest to the payment" is gone. A cancel
   while the subscription is unfound keeps the plan on (it used to end after 31 days). An order that answers 500
   or `"order": null` no longer stops other namespaces' syncs.
+- **Billing review of card 1326.** An unpaid checkout page closes after an hour, also from the sweep, and a page
+  closed with no payment seen owns no subscription made more than 10 minutes after it closed. While the only other
+  candidates are such pages, the unsure alarm waits 10 minutes. A namespace's own checkout order that Square can't
+  show no longer stops its sync: it can cancel, renewals are followed, the page closes, an alarm after 10 minutes,
+  set aside after a day. A chargeback on a renewal of an unfound subscription always alarms, and ends the plan only
+  when exactly one purchase of that customer could own it and Square shows it renewed our plan.
 - **Pages and docs say what a proof shows.** Checking a proof shows that Etch's records agree. Etch publishes no root
   elsewhere yet, so a proof can't rule out Etch rewriting its own chain. Wording that promised more is gone. The
   structure is called a hash chain, not a Merkle tree (the `mmr_root` field keeps its name). The Assent pages and spec make no e-signature statute or signature-level

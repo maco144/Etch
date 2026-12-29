@@ -65,7 +65,8 @@ How it stays safe:
   an older period changes nothing. **A partial refund changes nothing:** the plan stays and renews; to end it as
   well, cancel it (or refund in full).
 - A renewal that fails keeps the plan for 14 days, then ends it.
-- A closed checkout page stays watched for 3 days, and longer while a payment on it is going through (say, a page
+- An unpaid checkout page is closed after an hour (by the next checkout, or the hourly sweep). A closed page stays
+  watched for 3 days, and longer while a payment on it is going through (say, a page
   left open in the customer's browser when a newer checkout replaced it). Such a payment gives the plan like any
   other and closes the newer page. If the plan is already on by then, it gives nothing and raises an alarm: refund it
   in Square. Etch cancels the subscription it started, as above.
@@ -93,9 +94,20 @@ How it stays safe:
   charged. Etch never guesses whose a subscription is (card 1326). It attaches or cancels one only when exactly
   one purchase could own it: no other purchase or checkout of the same Square customer that is still without its
   subscription and was asked for before it (open or cancelled, a stray, a checkout whose payment doesn't show yet
-  or whose order Square can't answer), and it is the only subscription that purchase alone could own. Otherwise nothing changes
-  at Square, the plans stay on, and one alarm names the subscription and every candidate: attach it by hand. Our
-  records are read again after Square's last answer and the claim saved in one transaction.
+  or whose order Square can't answer), and it is the only subscription that purchase alone could own. A page closed
+  with no payment seen owns only a subscription made before it closed, or up to 10 minutes after. Otherwise nothing
+  changes at Square, the plans stay on, and one alarm names the subscription and every candidate: attach it by hand.
+  While the only other candidates are pages with no payment seen, the alarm waits 10 minutes (it mostly settles by
+  itself); candidates that paid alarm at once. Our records are read again after Square's last answer and the claim
+  saved in one transaction.
+- A checkout order Square can't show (an error, a timeout, `"order": null`) holds up nothing else: the namespace
+  still syncs, cancels and follows its renewals, and the page still closes. After 10 minutes an alarm names the
+  order; after a day it is set aside (kept in the record's `set_aside`, no longer watched or counted as anyone's)
+  with a second alarm: look at it in Square.
+- A chargeback on a renewal of a subscription Etch hasn't found always raises an alarm when it could be ours: a
+  purchase of that customer misses its subscription, or Square shows the payment renewed our plan. `LOST` or
+  `ACCEPTED` ends the plan only if exactly one purchase of that customer misses its subscription and Square shows the
+  payment renewed our plan; otherwise it is an alarm only, naming the candidates.
 - Alarms are saved in the database (`etch_billing_alarms`), one per namespace and cause, and also logged at
   `CRITICAL` from the `etch.billing` logger as `Billing ALARM: …`. They name the namespace, Square ids (payment,
   dispute), amounts and Square's dispute reason, never customer data. Before opening sales, install
@@ -136,7 +148,7 @@ and `GET /v1/account` shows `billing: {"on_sale": false}` with no price.
 
 - **Open:** all Square settings set, plus `ETCH_SALES_OPEN=1`. Restart Etch.
 - **Close:** remove `ETCH_SALES_OPEN` (keep the Square settings). Restart. No new checkouts and no price shown. The
-  sweep, which runs at start and then hourly, closes every unpaid checkout page at once instead of after 3 days; a
+  sweep, which runs at start and then hourly, closes every unpaid checkout page at once instead of after an hour; a
   page paid just before it closed still gives the plan. Webhooks and the sweep keep following existing customers:
   renewals, failures, cancels and refunds.
 - **Off entirely:** remove the Square settings. Paid namespaces keep their plan as last set; nothing follows Square.
@@ -157,7 +169,8 @@ on the same database. What happens depends on how far back:
   misses the addresses above.
 - **To the version before card 1326**: it guesses again ("closest to the payment") and ends a cancelled plan whose
   subscription is unfound after 31 days. A stray whose subscription was claimed but not yet cancelled (`stopping`
-  in its record) is never cancelled by it: cancel that one in Square.
+  in its record) is never cancelled by it: cancel that one in Square. Unpaid pages stay open 3 days again, and a
+  checkout order Square can't show stops that namespace's sync until Square answers.
 
 So before going back past this change with customers in Square, close sales (remove `ETCH_SALES_OPEN`), and if
 going back past billing altogether, follow refunds and chargebacks in the Square dashboard by hand until you come

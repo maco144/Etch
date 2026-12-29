@@ -133,6 +133,16 @@ class FakeSquare(httpx.AsyncBaseTransport):
         return self.invoices[inv]
 
 
+    def renewal_payment(self, sub):
+        """A paid renewal of *sub*, with its own order and payment; returns the payment."""
+        invoice, order, pay = self.renew(sub), self._id("order"), self._id("pay")
+        invoice["order_id"] = order
+        self.orders[order] = {"id": order, "state": "COMPLETED", "tenders": [{"id": pay, "payment_id": pay}]}
+        self.payments[pay] = {"id": pay, "status": "COMPLETED", "order_id": order, "customer_id": sub["customer_id"],
+                              "created_at": now(), "amount_money": {"amount": 1900, "currency": "USD"}}
+        return self.payments[pay]
+
+
 def signed(event):
     body = json.dumps(event).encode()
     mac = hmac.new(b"whk", ENV["SQUARE_WEBHOOK_URL"].encode() + body, hashlib.sha256).digest()
