@@ -36,6 +36,10 @@ from .watermark_api import watermark_router
 logger = logging.getLogger(__name__)
 
 
+# deploy/etch-billing-alarms.sh reads lines in this format; tests/test_billing_alarms.py holds them together.
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
+
+
 def configure_logging() -> None:
     """
     Give the etch loggers a handler.
@@ -50,7 +54,7 @@ def configure_logging() -> None:
     if not logging.getLogger().handlers:
         logging.basicConfig(
             level=level,
-            format="%(asctime)s %(levelname)s %(name)s %(message)s",
+            format=LOG_FORMAT,
         )
     logging.getLogger("etch").setLevel(level)
 

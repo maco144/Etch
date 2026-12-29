@@ -378,6 +378,27 @@ class TestStamp:
         assert codes == [200, 200, 200, 429]
         assert "events" in res.json()["detail"]
 
+    async def test_stamps_with_an_email_share_the_email_hash_limit(self, http: httpx.AsyncClient, monkeypatch):
+        # Each receipt hands back the email's hash, so a stamp with an email is an email-hash lookup too.
+        from etch import assent_api
+
+        monkeypatch.setattr(assent_api._email_hash_limiter, "_max", 3)
+        assert (await http.post("/v1/assent/stamp", json=_event())).status_code == 200
+        assert (await http.post("/v1/assent/email-hash", json={"email": "0@x.co"})).status_code == 200
+
+        def stamp(i: int, email: str | None) -> dict:
+            signer = {"method": "drawn", **({"email": email} if email else {})}
+            return _event(event_type="signed", parent_hash=_sha("pdf-v0"), event_index=i, signer=signer)
+
+        codes = [(await http.post("/v1/assent/stamp", json=stamp(i, f"{i}@x.co"))).status_code for i in (1, 2)]
+        assert codes == [200, 200]
+        res = await http.post("/v1/assent/stamp", json=stamp(3, "3@x.co"))
+        assert res.status_code == 429 and "email" in res.json()["detail"]
+        assert (await http.post("/v1/assent/email-hash", json={"email": "4@x.co"})).status_code == 429
+        # Stamps without an email keep today's limits, and the refused stamp never reached the chain.
+        assert (await http.post("/v1/assent/stamp", json=stamp(3, None))).status_code == 200
+        assert (await http.get("/v1/assent/chain/doc_abc123")).json()["event_count"] == 4
+
     async def test_event_index_must_match_existing_count(self, http: httpx.AsyncClient):
         # count=0 → the only valid event_index is 0; skipping ahead is rejected.
         res = await http.post(

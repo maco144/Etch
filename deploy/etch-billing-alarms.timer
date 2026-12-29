@@ -1,0 +1,10 @@
+# Runs etch-billing-alarms.service every 5 minutes; Persistent catches up after downtime.
+[Unit]
+Description=Etch billing alarm check, every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+Persistent=true
+
+[Install]
+WantedBy=timers.target

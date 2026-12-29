@@ -62,6 +62,10 @@ How it stays safe:
   an older period changes nothing. **A partial refund changes nothing:** the plan stays and renews; to end it as
   well, cancel it (or refund in full).
 - A renewal that fails keeps the plan for 14 days, then ends it.
+- A closed checkout page stays watched for 3 days, and longer while a payment on it is going through (say, a page
+  left open in the customer's browser when a newer checkout replaced it). Such a payment gives the plan like any
+  other and closes the newer page. If the plan is already on by then, it gives nothing and raises an alarm: refund it
+  in Square and cancel any subscription it started.
 - A chargeback (a dispute on a payment for the namespace: its first payment, or a renewal matched by order to its
   subscription's invoices; any state but `WON` or `INQUIRY_CLOSED`) raises an alarm, ends the paid plan at once (`billing.state: disputed`) and cancels the subscription. The sweep also lists Square's disputes, so a lost
   webhook is caught within the hour. Winning the dispute later does not give the plan back by itself: set it with
@@ -70,8 +74,14 @@ How it stays safe:
   at every sweep for as long as it stays unfound, since Square may still be charging the card. After 10 minutes it
   raises an alarm. The customer can still cancel: Etch says `ending`, raises an alarm for you to cancel it in
   Square, and cancels it itself as soon as it finds it.
-- Alarms are log lines at `CRITICAL` that start with `Billing ALARM:`, one per namespace and cause. Point your log
-  alerting at them before opening sales.
+- Alarms are log lines at `CRITICAL` from the `etch.billing` logger that start with `Billing ALARM:`, one per
+  namespace and cause. They name the namespace, Square ids (payment, dispute), amounts and Square's dispute reason, never customer data. Before opening sales,
+  install `deploy/etch-billing-alarms.timer` (how: the top of its `.service`). Every 5 minutes it reads etch's
+  `docker compose logs` and sends each new alarm once through rising-services' `/opt/services/.alert.sh`
+  (`alert_send`); a log it can't read (or a read that hangs) is an alarm too. Without that library it can't alert
+  at all: the unit fails, visible only in `systemctl --failed`. Its first run sends every alarm still in the log. An alarm
+  logged in the last 5 minutes before the container is recreated is lost from the log, so run the check (`sudo
+  systemctl start etch-billing-alarms`) before a deploy recreates it.
 - `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
   `assent.to` (any subdomain, case, port, trailing dot or look-alike dot), has a user part (`https://etch.locker@…`)
   or can't be read as a plain `http(s)://host` address, so sandbox can't run on the public site by accident.

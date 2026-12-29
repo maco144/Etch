@@ -1,0 +1,15 @@
+# Sends each new "Billing ALARM:" line from etch's log through /opt/services/.alert.sh (deploy/etch-billing-alarms.sh).
+# Install with etch-billing-alarms.timer:
+#   sudo cp deploy/etch-billing-alarms.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now etch-billing-alarms.timer
+[Unit]
+Description=Etch: alert on Billing ALARM log lines
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/linuxuser/etch
+StateDirectory=etch-billing-alarms
+TimeoutStartSec=4min
+ExecStart=/home/linuxuser/etch/deploy/etch-billing-alarms.sh

@@ -24,6 +24,7 @@ etch/
 │   ├── assent_mcp.py        # stdio MCP server `etch-assent-mcp` exposing assent_agent as tools
 │   ├── approvers.py         # Local registry of approvers' passkeys; what counts as their approval
 │   ├── enroll.py            # `etch-approvers` CLI: encrypted invite, spoken code, confirm
+│   ├── receipt.py           # `etch-assent-receipt`: export an approval receipt, verify it offline
 │   ├── assent_expire.py     # Daily job: delete Assent ciphertext 30 days after upload (chain untouched)
 │   ├── backfill_payloads.py # One-off: recover payload_json for rows written before it was stored
 │   ├── dooh_api.py          # FastAPI router: /v1/dooh/* (playback receipts, API key auth)
@@ -64,6 +65,7 @@ etch/
 │   ├── test_payload_binding.py    # payload_json stored on every write; backfill recovers it byte for byte
 │   ├── test_dooh.py               # DOOH SDK: unit + integration + e2e
 │   ├── test_approvers.py          # Enrolment, stolen links, who can and can't approve
+│   ├── test_receipt.py            # Receipt export; offline verify; tampering fails
 │   ├── test_passkey.py            # Passkey signatures: tampering, junk, stamp + fetch; shares a fixture with TS
 │   ├── test_code_approval.py      # examples/code_approval: main moves only when signed; who approved a file
 │   ├── test_plc_approval.py       # examples/plc_approval: no signature, no write; tampering caught
@@ -88,6 +90,7 @@ etch/
 ├── deploy/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
 │   ├── etch-assent-expire.{service,timer}  # systemd: daily 30-day Assent document expiry
+│   ├── etch-billing-alarms.{sh,service,timer}  # systemd: every 5 min, each Billing ALARM log line → .alert.sh once
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
 │   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)
