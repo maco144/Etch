@@ -11,15 +11,16 @@ only what it is about, so repeated, late and out-of-order events change nothing.
 Square can't be reached nobody's plan changes. Card data never reaches this server.
 
 Rising Sun's products share one Square account, so we see the others' events. Anything
-not matched to one of our own checkouts is ignored without error. A payment counts once:
-etch_billing_payments.payment_id is unique.
+not matched to one of our own checkouts (by order id, never by the note) is ignored without
+error. A payment counts once: etch_billing_payments.payment_id is unique.
 
     SQUARE_ENVIRONMENT      "sandbox" or "production" (no default)
     SQUARE_ACCESS_TOKEN, SQUARE_LOCATION_ID
     SQUARE_WEBHOOK_KEY      signature key of the webhook
     SQUARE_WEBHOOK_URL      exactly as registered with Square
     SQUARE_PLAN_VARIATION   Square subscription plan variation for Pro, monthly
-    ETCH_SALES_OPEN=1       new checkouts allowed; without it, existing customers are still followed
+    ETCH_SALES_OPEN=1       new checkouts allowed; without it, the sweep closes unpaid checkout pages
+                            and existing customers are still followed
     ETCH_PUBLIC_URL         where checkout returns to (default https://etch.locker)
 """
 from __future__ import annotations
@@ -31,7 +32,6 @@ import hmac
 import json
 import logging
 import os
-import re
 import time
 import uuid
 from collections import defaultdict
@@ -51,7 +51,7 @@ from .models import BillingAccount, BillingPayment
 logger = logging.getLogger(__name__)
 
 GRACE_DAYS = 14
-LINK_DAYS = 3                # an unpaid checkout page is closed after this
+LINK_DAYS = 3                # an unpaid checkout page is closed after this, or at once when sales are closed
 REUSE_SECONDS = 3600
 SWEEP_SECONDS = 3600
 API_VERSION = "2026-11-18"
@@ -200,17 +200,21 @@ def _refunded(payment: dict[str, Any]) -> bool:
     return paid > 0 and back >= paid
 
 
-async def _completed_payment(ns: str, order_id: str, payment_id: str | None) -> dict[str, Any] | None:
-    """The finished payment for this checkout, if there is one."""
+async def _order_payments(order_id: str, payment_id: str | None) -> list[dict[str, Any]]:
+    """
+    The payments on this checkout's order. The order id alone decides: it comes from our own
+    saved checkout and is unique, while Square may leave the note off a payment.
+    """
     ids = [payment_id] if payment_id else []
     order = (await _square("GET", f"/v2/orders/{order_id}")).get("order", {})
     ids += [t.get("payment_id") or t["id"] for t in order.get("tenders") or []]
-    for i in dict.fromkeys(ids):
-        payment = (await _square("GET", f"/v2/payments/{i}"))["payment"]
-        ours = payment.get("order_id") == order_id and payment.get("note") == _note(ns)
-        if ours and payment.get("status") == "COMPLETED":
-            return payment
-    return None
+    payments = [(await _square("GET", f"/v2/payments/{i}"))["payment"] for i in dict.fromkeys(ids)]
+    return [p for p in payments if p.get("order_id") == order_id]
+
+
+async def _completed_payment(order_id: str, payment_id: str | None) -> dict[str, Any] | None:
+    """The finished payment for this checkout, if there is one."""
+    return next((p for p in await _order_payments(order_id, payment_id) if p.get("status") == "COMPLETED"), None)
 
 
 async def _find_subscription(ns: str, record: Record) -> str | None:
@@ -278,7 +282,7 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
     record = dict(before)
     pending = record.get("pending")
     if pending:
-        payment = await _completed_payment(ns, pending["order_id"], payment_id)
+        payment = await _completed_payment(pending["order_id"], payment_id)
         if payment and await _claim_payment(ns, payment["id"]):
             record = {"tier": record.get("tier"), "asked_at": pending["asked_at"],
                       "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
@@ -322,7 +326,8 @@ async def sync(ns: str, payment_id: str | None = None) -> Record | None:
 async def _close_link(ns: str, record: Record) -> Record:
     """
     Close an unpaid checkout page so it can't be paid later. If it was paid just before it
-    closed, *record* comes back with its pending checkout, for the caller to sync.
+    closed, or a payment on it is still going through, *record* comes back with its pending
+    checkout, for the caller to sync (and close again at the next sweep).
     """
     pending = record.get("pending")
     if not pending:
@@ -332,7 +337,7 @@ async def _close_link(ns: str, record: Record) -> Record:
     except SquareError as exc:
         if exc.status != 404:   # 404: already gone, which is what we want
             raise
-    if await _completed_payment(ns, pending["order_id"], None):
+    if any(p.get("status") not in ("FAILED", "CANCELED") for p in await _order_payments(pending["order_id"], None)):
         return record
     return {k: v for k, v in record.items() if k != "pending"}
 
@@ -408,9 +413,6 @@ def signed_by_square(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(want, signature.encode())
 
 
-_NOTE = re.compile(re.escape(_note("")) + r"(\S+)")
-
-
 async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]:
     """(namespace, payment id) pairs an event may be about. Other products' events match nothing."""
     thing = (event.get("data") or {}).get("object") or {}
@@ -430,9 +432,8 @@ async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]
         return [(n, None) for n, r in records.items()
                 if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id")]
     if payment:
-        named = _NOTE.fullmatch(payment.get("note") or "")
-        return [(n, payment.get("id")) for n, r in records.items() if r.get("pending") and (
-            r["pending"]["order_id"] == payment.get("order_id") or (named and named[1] == n))]
+        return [(n, payment.get("id")) for n, r in records.items()
+                if r.get("pending") and r["pending"]["order_id"] == payment.get("order_id")]
     if sub:
         return [(n, None) for n, r in records.items() if r.get("subscription_id") == sub.get("id")
                 or (r.get("payment_id") and not r.get("subscription_id") and r.get("customer_id") == sub.get("customer_id"))]
@@ -447,14 +448,16 @@ async def handle_event(event: dict[str, Any]) -> None:
 
 
 async def sweep() -> None:
-    """Catch whatever no webhook told us, and close old checkout pages."""
+    """Catch whatever no webhook told us, and close old checkout pages: all unpaid ones once sales are closed."""
+    closing = not sales_open()
     for ns, record in (await _load()).items():
         if not record.get("pending") and record.get("state") not in (*LIVE, "unpaid"):
             continue
         try:
             async with lock(ns):
                 now = await _sync_locked(ns)
-                if now and now.get("pending") and time.time() - now["pending"]["asked_at"] > LINK_DAYS * 86400:
+                if now and now.get("pending") and (
+                        closing or time.time() - now["pending"]["asked_at"] > LINK_DAYS * 86400):
                     closed = await _close_link(ns, now)
                     await (_sync_locked(ns) if closed.get("pending") else _save(ns, closed))
         except Exception as exc:  # noqa: BLE001

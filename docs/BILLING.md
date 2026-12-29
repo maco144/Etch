@@ -47,8 +47,10 @@ How it stays safe:
 - Hosted checkout only: the customer pays on Square's page, so card data never reaches Etch.
 - A webhook only says what to look up. Etch checks `x-square-hmacsha256-signature`, then reads the payment,
   subscription and newest invoice back from Square. An hourly sweep catches lost webhooks.
-- The Square account is shared by all Rising Sun products. Payments carry the note `Etch account <namespace_id>`; any
-  payment, subscription or refund not matched to one of Etch's own checkouts is ignored without error.
+- The Square account is shared by all Rising Sun products. A payment is Etch's only if its order id is one Etch saved
+  when it opened the checkout; any other payment, subscription or refund is ignored without error. Payments also
+  carry the note `Etch account <namespace_id>` for people reading the dashboard, but the note decides nothing: Square
+  may leave it off, and anyone can type it.
 - A payment id counts once (unique key on `etch_billing_payments.payment_id`), so repeated, late and out-of-order
   events change nothing.
 - A full refund ends the paid plan and stops renewal. A renewal that fails keeps the plan for 14 days, then ends it.
@@ -78,6 +80,8 @@ and `GET /v1/account` shows `billing: {"on_sale": false}` with no price.
 ## Opening and closing sales
 
 - **Open:** all Square settings set, plus `ETCH_SALES_OPEN=1`. Restart Etch.
-- **Close:** remove `ETCH_SALES_OPEN` (keep the Square settings). Restart. No new checkouts and no price shown, but
-  webhooks and the hourly sweep keep following existing customers: renewals, failures, cancels and refunds.
+- **Close:** remove `ETCH_SALES_OPEN` (keep the Square settings). Restart. No new checkouts and no price shown. The
+  sweep, which runs at start and then hourly, closes every unpaid checkout page at once instead of after 3 days; a
+  page paid just before it closed still gives the plan. Webhooks and the sweep keep following existing customers:
+  renewals, failures, cancels and refunds.
 - **Off entirely:** remove the Square settings. Paid namespaces keep their plan as last set; nothing follows Square.
