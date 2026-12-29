@@ -9,5 +9,5 @@ Requires=docker.service
 
 [Service]
 Type=oneshot
-WorkingDirectory=/opt/etch
+WorkingDirectory=/home/linuxuser/etch
 ExecStart=/usr/bin/docker compose exec -T etch python -m etch.assent_expire
