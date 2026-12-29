@@ -750,3 +750,25 @@ async def test_the_operator_attaches_a_subscription_found_by_hand(http, square, 
     b, _ = await _namespace("other")
     with pytest.raises(ValueError):
         await billing.attach(b, sub["id"])                         # no payment of its own, and taken
+
+
+async def test_a_stray_square_cannot_stop_never_holds_up_the_plan(http, square, monkeypatch):
+    _, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    payment = square.pay(url)
+    payment["amount_money"] = {"amount": 1, "currency": "USD"}
+    stray = next(iter(square.subs.values()))
+    real = billing._cancel_by_id
+
+    async def refuse(sub_id):
+        if sub_id == stray["id"]:
+            raise billing.SquareError("down", 503)
+        await real(sub_id)
+
+    monkeypatch.setattr(billing, "_cancel_by_id", refuse)
+    await billing.sweep()
+    await _buy(http, square, headers)
+    assert (await _account(http, headers))["plan"] == "pro"
+    monkeypatch.setattr(billing, "_cancel_by_id", real)
+    await billing.sweep()
+    assert stray["canceled_date"]

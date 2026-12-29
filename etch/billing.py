@@ -288,21 +288,34 @@ async def _find_subscription(purchase: Record) -> str | None:
 
 def _stray(record: Record, payment: dict[str, Any], asked_at: float) -> None:
     """A payment that doesn't give the plan: the subscription it started is looked for and cancelled."""
-    if all(p["payment_id"] != payment["id"] for p in record.get("strays", [])):
+    if payment.get("customer_id") and all(p["payment_id"] != payment["id"] for p in record.get("strays", [])):
         record["strays"] = [*record.get("strays", []), {
             "payment_id": payment["id"], "customer_id": payment.get("customer_id"), "asked_at": asked_at,
             "paid_at": _timestamp(payment["created_at"])}]
 
 
-async def _stop_strays(ns: str, record: Record) -> None:
-    """Cancel the subscriptions of *record*'s strays, as each is found (the sweep keeps looking)."""
-    for p in record.get("strays", []):
-        if p.get("subscription_id") or not (sub_id := await _find_subscription(p)):
+async def _stop_strays(ns: str, record: Record) -> Record:
+    """
+    *record* (already saved) with its strays' subscriptions cancelled, as each is found; the sweep
+    keeps looking. A Square error here is logged and never holds up the rest of the sync.
+    """
+    for i, p in enumerate(record.get("strays", [])):
+        if p.get("subscription_id"):
             continue
-        await _cancel_by_id(sub_id)
-        p["subscription_id"] = sub_id
+        try:
+            if not (sub_id := await _find_subscription(p)):
+                continue
+            await _cancel_by_id(sub_id)
+        except SquareError as exc:
+            logger.warning("Billing: %s stray %s not checked: %s", ns, p["payment_id"], exc)
+            continue
+        strays = list(record["strays"])
+        strays[i] = {**p, "subscription_id": sub_id}
+        record = {**record, "strays": strays}
         _alarm(record, f"stray:{sub_id}", "%s: subscription %s, started by payment %s which gives no plan, found and "
                "cancelled; refund what it charged", ns, sub_id, p["payment_id"])
+        await _save(ns, record)
+    return record
 
 
 def _unpaid_since(invoice: dict[str, Any] | None) -> date | None:
@@ -423,7 +436,7 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
                 record = _retire(record, pending, watch=True)
             record = _retire(record, checkout)
             strays = record.get("strays", [])
-            if record.get("payment_id") and not record.get("subscription_id"):
+            if record.get("payment_id") and record.get("customer_id") and not record.get("subscription_id"):
                 # The purchase this one replaces never found its subscription: keep looking, to stop it.
                 strays = [*strays, {k: record[k] for k in ("payment_id", "customer_id", "asked_at", "paid_at")}]
             return _with_old({"tier": record.get("tier"), "asked_at": checkout["asked_at"], "strays": strays,
@@ -475,10 +488,9 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
             await plans.set_plan(ns, tier)
             record["tier"] = tier
             logger.info("Billing: %s is now %s (%s)", ns, tier, record["state"])
-    await _stop_strays(ns, record)
     if record != before:
-        await _save(ns, record)
-    return record
+        await _save(ns, record)   # first, so the subscription just found is taken before strays look
+    return await _stop_strays(ns, record)
 
 
 async def sync(ns: str, payment_id: str | None = None) -> Record | None:
@@ -564,6 +576,8 @@ async def attach(ns: str, sub_id: str) -> Record | None:
         record = await _get(ns) or {}
         if not record.get("payment_id"):
             raise ValueError(f"{ns} has no payment to attach a subscription to")
+        if record.get("subscription_id"):
+            raise ValueError(f"{ns} already follows subscription {record['subscription_id']}")
         if any(sub_id in {p.get("subscription_id") for p in _purchases(r)} for r in (await _load()).values()):
             raise ValueError(f"{sub_id} is already followed")
         try:
