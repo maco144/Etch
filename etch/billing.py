@@ -42,12 +42,12 @@ from typing import Any
 from urllib.parse import unquote, urlencode, urlparse
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
 from . import plans
 from .db import get_session
-from .models import BillingAccount, BillingPayment
+from .models import BillingAccount, BillingAlarm, BillingPayment
 
 logger = logging.getLogger(__name__)
 
@@ -213,14 +213,34 @@ def _price() -> dict[str, Any]:
     return {"amount": plans.PLANS[plans.PAID_PLAN]["price_cents"], "currency": CURRENCY}
 
 
-def _alarm(record: Record, key: str, message: str, *args: Any) -> None:
+async def _alarm(ns: str, record: Record, key: str, message: str, *args: Any) -> None:
     """
-    Something an operator must look at in Square. Logged once per namespace and *key*;
-    deploy/etch-billing-alarms.sh sends it to Alex, so name the namespace, Square ids and amounts, never customer data.
+    Something an operator must look at in Square, once per namespace and *key*. Saved in etch_billing_alarms at once,
+    even if *record* is never saved; `etch-billing alarms` hands it to deploy/etch-billing-alarms.sh, which sends it
+    to Alex, so name the namespace, Square ids and amounts, never customer data. Also logged.
     """
-    if key not in record.get("alarms", []):
-        record["alarms"] = [*record.get("alarms", []), key]
-        logger.critical("Billing ALARM: " + message, *args)
+    if key in record.get("alarms", []):
+        return
+    record["alarms"] = [*record.get("alarms", []), key]
+    text = message % args
+    try:
+        async with get_session() as session:
+            session.add(BillingAlarm(namespace_id=ns, key=key, message=text))
+    except IntegrityError:
+        return   # raised by an earlier sync whose record wasn't saved: already queued
+    logger.critical("Billing ALARM: %s", text)
+
+
+async def unsent_alarms() -> list[BillingAlarm]:
+    async with get_session() as session:
+        return list((await session.scalars(select(BillingAlarm).where(BillingAlarm.sent_at.is_(None))
+                                            .order_by(BillingAlarm.id))).all())
+
+
+async def mark_alarms_sent(ids: list[int]) -> None:
+    async with get_session() as session:
+        await session.execute(update(BillingAlarm).where(BillingAlarm.id.in_(ids), BillingAlarm.sent_at.is_(None))
+                              .values(sent_at=datetime.now(UTC).replace(tzinfo=None)))
 
 
 def _refunded(payment: dict[str, Any]) -> bool:
@@ -312,8 +332,9 @@ async def _stop_strays(ns: str, record: Record) -> Record:
         strays = list(record["strays"])
         strays[i] = {**p, "subscription_id": sub_id}
         record = {**record, "strays": strays}
-        _alarm(record, f"stray:{sub_id}", "%s: subscription %s, started by payment %s which gives no plan, found and "
-               "cancelled; refund what it charged", ns, sub_id, p["payment_id"])
+        await _alarm(ns, record, f"stray:{sub_id}",
+                     "%s: subscription %s, started by payment %s which gives no plan, found and "
+                     "cancelled; refund what it charged", ns, sub_id, p["payment_id"])
         await _save(ns, record)
     return record
 
@@ -418,15 +439,17 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
         price = checkout.get("price") or _price()
         if payment.get("amount_money") != price:
             # Not counted, and the checkout is let go so the customer can buy again.
-            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund "
-                   "it; Etch cancels the subscription it started once found", ns, payment["id"],
-                   payment.get("amount_money"), price)
+            await _alarm(ns, record, f"price:{payment['id']}",
+                         "%s: payment %s is %s, not our price %s; not counted. Refund "
+                         "it; Etch cancels the subscription it started once found", ns, payment["id"],
+                         payment.get("amount_money"), price)
             _stray(record, payment, checkout["asked_at"])
         elif record.get("state") in LIVE:
             # An old page and a newer one both paid: the plan is already on.
-            _alarm(record, f"twice:{payment['id']}", "%s: payment %s paid an older checkout while already on the "
-                   "paid plan (paid by %s, subscription %s); refund it. Etch cancels the subscription it started "
-                   "once found", ns, payment["id"], record.get("payment_id"), record.get("subscription_id"))
+            await _alarm(ns, record, f"twice:{payment['id']}",
+                         "%s: payment %s paid an older checkout while already on the "
+                         "paid plan (paid by %s, subscription %s); refund it. Etch cancels the subscription it started "
+                         "once found", ns, payment["id"], record.get("payment_id"), record.get("subscription_id"))
             _stray(record, payment, checkout["asked_at"])
         elif await _claim_payment(ns, payment["id"]):
             pending = record.get("pending")
@@ -475,9 +498,10 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
             # They paid, and Square may go on charging them, so the plan stays on while we keep looking
             # (the sweep never stops). Cancelled, it runs to 31 days from the payment.
             if time.time() - record["paid_at"] > FIND_SECONDS:
-                _alarm(record, f"no-subscription:{record['payment_id']}", "%s: payment %s has no subscription in "
-                       "Square; find it and run etch-billing attach-subscription, or cancel what charges that "
-                       "payment's customer", ns, record["payment_id"])
+                await _alarm(ns, record, f"no-subscription:{record['payment_id']}",
+                             "%s: payment %s has no subscription in "
+                             "Square; find it and run etch-billing attach-subscription, or cancel what charges that "
+                             "payment's customer", ns, record["payment_id"])
             if record.get("cancel_asked"):
                 ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
                 record.update(state="ending" if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
@@ -559,8 +583,9 @@ async def cancel(ns: str) -> Record | None:
             return record
         if not record.get("subscription_id"):
             # Cancelled as soon as the sweep finds it; until then an operator must look.
-            _alarm(record, f"cancel-unfound:{record['payment_id']}", "%s asked to cancel, but its subscription isn't found; cancel it in "
-                   "Square (payment %s)", ns, record["payment_id"])
+            await _alarm(ns, record, f"cancel-unfound:{record['payment_id']}",
+                         "%s asked to cancel, but its subscription isn't found; cancel it in "
+                         "Square (payment %s)", ns, record["payment_id"])
             await _save(ns, {**record, "cancel_asked": True})
             return await _sync_locked(ns)
         await _cancel_by_id(record["subscription_id"])
@@ -666,22 +691,25 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
             # through the record's own subscription, so it is always this purchase's.
             current = not first or record.get("payment_id") == payment_id
             if state in LOST_DISPUTES:
-                _alarm(record, f"chargeback:{dispute_id}", "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
-                       payment_id, state, "plan ended, subscription cancelled" if current
-                       else "it paid for an earlier purchase, so the plan now is left alone")
+                await _alarm(ns, record, f"chargeback:{dispute_id}",
+                             "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
+                             payment_id, state, "plan ended, subscription cancelled" if current
+                             else "it paid for an earlier purchase, so the plan now is left alone")
                 if current:
                     record["disputed"] = dispute_id
             elif state not in SETTLED_DISPUTES:
-                _alarm(record, f"open-dispute:{dispute_id}", "%s: chargeback %s opened on payment %s (%s); answer it in "
-                       "Square by %s. The plan stays on unless it is lost", ns, dispute_id, payment_id,
-                       dispute.get("reason"), dispute.get("due_at"))
+                await _alarm(ns, record, f"open-dispute:{dispute_id}",
+                             "%s: chargeback %s opened on payment %s (%s); answer it in "
+                             "Square by %s. The plan stays on unless it is lost", ns, dispute_id, payment_id,
+                             dispute.get("reason"), dispute.get("due_at"))
             if record.get("disputed") == dispute_id and state not in LOST_DISPUTES:
                 # Ended by an earlier version while the dispute was still open: the plan follows Square again.
                 del record["disputed"]
-                _alarm(record, f"undisputed:{dispute_id}", "%s: the plan was ended by chargeback %s before it was "
-                       "lost and now follows Square again, but subscription %s was cancelled then, so it runs only to "
-                       "its paid-through date; tell the customer or restart it in Square",
-                       ns, dispute_id, record.get("subscription_id"))
+                await _alarm(ns, record, f"undisputed:{dispute_id}",
+                             "%s: the plan was ended by chargeback %s before it was lost and now follows Square "
+                             "again, but subscription %s was cancelled then, so it runs only to its paid-through "
+                             "date; tell the customer or restart it in Square",
+                             ns, dispute_id, record.get("subscription_id"))
             if record != before:
                 await _save(ns, record)
                 await _sync_locked(ns)

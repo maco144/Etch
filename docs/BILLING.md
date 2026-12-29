@@ -91,14 +91,16 @@ How it stays safe:
   found, with an alarm to refund what it charged. Of the customer's subscriptions on the paid plan, it takes
   the one created closest to that checkout's own payment, never one taken by another namespace and never one that
   is closer to another paid checkout of the same customer still without its subscription.
-- Alarms are log lines at `CRITICAL` from the `etch.billing` logger that start with `Billing ALARM:`, one per
-  namespace and cause. They name the namespace, Square ids (payment, dispute), amounts and Square's dispute reason, never customer data. Before opening sales,
-  install `deploy/etch-billing-alarms.timer` (how: the top of its `.service`). Every 5 minutes it reads etch's
-  `docker compose logs` and sends each new alarm once through rising-services' `/opt/services/.alert.sh`
-  (`alert_send`); a log it can't read (or a read that hangs) is an alarm too. Without that library it can't alert
-  at all: the unit fails, visible only in `systemctl --failed`. Its first run sends every alarm still in the log. An alarm
-  logged in the last 5 minutes before the container is recreated is lost from the log, so run the check (`sudo
-  systemctl start etch-billing-alarms`) before a deploy recreates it.
+- Alarms are saved in the database (`etch_billing_alarms`), one per namespace and cause, and also logged at
+  `CRITICAL` from the `etch.billing` logger as `Billing ALARM: …`. They name the namespace, Square ids (payment,
+  dispute), amounts and Square's dispute reason, never customer data. Before opening sales, install
+  `deploy/etch-billing-alarms.timer` (how: the top of its `.service`). Every 5 minutes it runs `etch-billing alarms`
+  in the container, sends each alarm not yet sent through rising-services' `/opt/services/.alert.sh` (`alert_send`)
+  and marks it sent (`etch-billing alarms --sent ID…`), so none is lost when a deploy recreates the container and
+  none repeats. A check that can't run (container down, database unreachable, a hang) is an alarm too, once until it
+  runs again; alarms raised meanwhile are sent when it does. Without that library it can't alert at all: the unit
+  fails, visible only in `systemctl --failed`. Alarms raised before this table existed were sent from the log and
+  are not sent again.
 - `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
   `assent.to` (any subdomain, case, port, trailing dot or look-alike dot), has a user part (`https://etch.locker@…`)
   or can't be read as a plain `http(s)://host` address, so sandbox can't run on the public site by accident.
