@@ -81,13 +81,16 @@ def remove_approver(email: str) -> Approver:
     return gone
 
 
-def signed_by(approver: Approver, event: dict[str, Any], document_hash: str) -> bool:
+def signed_by(approver: Approver, event: dict[str, Any], document_hash: str, email_hash: str | None) -> bool:
     """Did this approver's passkey sign ``document_hash`` in this ``signed`` event, after a fingerprint,
-    face or PIN check?"""
+    face or PIN check? ``email_hash`` is what Etch stores for the approver's email (``/v1/assent/email-hash``);
+    events stamped before Etch hashed emails carry the email itself."""
     signer = event.get("signer") or {}
     if event.get("document_hash") != document_hash:
         return False
-    if (signer.get("name"), signer.get("email")) != (approver.name, approver.email):
+    typed, wanted = (
+        (signer["email_hash"], email_hash) if "email_hash" in signer else (signer.get("email"), approver.email))
+    if wanted is None or (signer.get("name"), typed) != (approver.name, wanted):
         return False
     try:
         result = verify_passkey(event)

@@ -4,6 +4,7 @@ import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import App from "./App";
 import Enroll from "./routes/Enroll";
 import Home from "./routes/Home";
+import Privacy from "./routes/Privacy";
 import Send from "./routes/Send";
 import Verify from "./routes/Verify";
 import "./styles/index.css";
@@ -49,12 +50,14 @@ createRoot(root).render(
           <Route path="/assent/sign" element={<SignRoute />} />
           <Route path="/assent/sign/:documentId" element={<SignRoute />} />
           <Route path="/assent/scan" element={<ScanRoute />} />
+          <Route path="/assent/privacy" element={<Privacy />} />
           {/* assent.to paths */}
           <Route path="/" element={<Home />} />
           <Route path="/send" element={<Send />} />
           <Route path="/sign" element={<SignRoute />} />
           <Route path="/sign/:documentId" element={<SignRoute />} />
           <Route path="/scan" element={<ScanRoute />} />
+          <Route path="/privacy" element={<Privacy />} />
           <Route path="/enroll/:enrollmentId" element={<Enroll />} />
           {/* Shared */}
           <Route path="/verify" element={<Verify />} />

@@ -15,6 +15,7 @@ mirrors the key read surfaces for ``assent/public`` only:
     GET  /v1/assent/records/{record_id}         — single receipt
     GET  /v1/assent/records/{record_id}/proof   — inclusion proof
     GET  /v1/assent/verify?hash={sha256_hex}    — find events by document hash
+    POST /v1/assent/email-hash                  — the salted hash stored in place of a signer email
 
 Rate limit: 20 writes per IP per hour (in-memory sliding window).
 
@@ -24,8 +25,10 @@ so multiple workers multiply the effective cap.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import logging
+import os
 import time
 from collections import deque
 from threading import Lock
@@ -42,7 +45,7 @@ from .chain import RECORD_COMMIT_VERIFICATION_STEPS, canonical_payload, verify_p
 from .chain_manager import get_chain_manager
 from .db import get_session
 from .models import Namespace, RecordEntry, generate_record_id
-from .passkey import PasskeyError, verify_passkey
+from .passkey import STATEMENT_TYPE, PasskeyError, statement_type, verify_passkey
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +85,23 @@ MAX_EVENTS_PER_DOCUMENT = 32
 # manifest attached inside that PDF, so the chain binds the scan details without
 # revealing them. Like "uploaded", it is only valid as the first event.
 VALID_EVENT_TYPES = {"uploaded", "created", "scanned", "field_added", "signed", "countersigned", "finalized"}
+
+# The chain never deletes a row, so a signer's email is stored only as HMAC-SHA256(salt, email). The salt lives in
+# the server's environment, never in the repo, so nobody can test guesses against the public chain offline.
+# Events stamped before this keep the plain email they were stamped with.
+EMAIL_SALT_ENV = "ETCH_ASSENT_EMAIL_SALT"
+
+
+class EmailHashUnavailable(RuntimeError):
+    """No salt is configured, so an email cannot be stored at all."""
+
+
+def email_hash(email: str) -> str:
+    """The salted hash stored on the chain in place of ``email``. Case and surrounding spaces don't count."""
+    salt = os.environ.get(EMAIL_SALT_ENV)
+    if not salt:
+        raise EmailHashUnavailable(f"{EMAIL_SALT_ENV} is not set")
+    return hmac.new(salt.encode(), email.strip().lower().encode(), hashlib.sha256).hexdigest()
 
 # ---------------------------------------------------------------------------
 # IP rate limiter (in-memory, sliding window)
@@ -127,6 +147,8 @@ class _SlidingWindowLimiter:
 
 _limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, NEW_DOCUMENTS_PER_WINDOW)
 _followon_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, FOLLOW_ON_EVENTS_PER_WINDOW)
+EMAIL_HASHES_PER_WINDOW = NEW_DOCUMENTS_PER_WINDOW
+_email_hash_limiter = _SlidingWindowLimiter(RATE_LIMIT_WINDOW_SECONDS, EMAIL_HASHES_PER_WINDOW)
 
 
 def _client_ip(request: Request) -> str:
@@ -207,6 +229,16 @@ class AssentEvent(BaseModel):
     scan_commitment: str | None = Field(
         None, description="SHA-256 hex of the scan manifest embedded in the PDF (scanned events only)"
     )
+
+
+class EmailHashRequest(BaseModel):
+    # Not blank once trimmed: stamp stores no hash for a blank email, so a hash of one could never verify.
+    email: str = Field(min_length=1, max_length=320, pattern=r"\S")
+
+
+class EmailHashResponse(BaseModel):
+    object: str = "assent.email_hash"
+    email_hash: str = Field(description="HMAC-SHA256 hex of the lower-cased email, with a salt only Etch holds")
 
 
 class AssentReceipt(BaseModel):
@@ -378,28 +410,20 @@ async def stamp_event(
     if len(raw.encode()) > MAX_PAYLOAD_BYTES:
         raise HTTPException(status_code=413, detail="event payload too large")
 
+    if event.signer:
+        event = event.model_copy(update={"signer": _hash_signer_email(event.signer)})
+
     # A passkey signature that doesn't verify must never reach a chain that can't be corrected. Events with
-    # method "webauthn" and no `passkey` still pass: tabs opened before this shipped send those.
+    # method "webauthn" and no `passkey` still pass: tabs opened before this shipped send those. A statement
+    # naming the plain email fails here too, since the stored signer now carries only its hash.
     if event.signer and "passkey" in event.signer:
         try:
             verify_passkey(event.model_dump())
         except PasskeyError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    ip = _client_ip(request)
     starts_document = event.event_index == 0
-    limiter = _limiter if starts_document else _followon_limiter
-    if not limiter.check(ip):
-        what = (
-            f"{NEW_DOCUMENTS_PER_WINDOW} new documents"
-            if starts_document
-            else f"{FOLLOW_ON_EVENTS_PER_WINDOW} events"
-        )
-        raise HTTPException(
-            status_code=429,
-            detail=f"Rate limit: max {what} per IP per hour",
-            headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
-        )
+    _check_rate(request, starts_document=starts_document)
 
     owner = auth.namespace_id if auth and starts_document else None
     # One stamp at a time, from the count check to the saved row: otherwise two stamps for the same
@@ -421,6 +445,46 @@ async def stamp_event(
         return receipt
 
 
+def _hash_signer_email(signer: dict[str, Any]) -> dict[str, Any]:
+    """The signer as stored: ``email`` swapped for ``email_hash``. Only Etch makes the hash, so a client
+    cannot put a hash of its own on the chain."""
+    if "email_hash" in signer:
+        raise HTTPException(status_code=422, detail="send signer.email; Etch stores only its salted hash")
+    signer = dict(signer)
+    email = signer.pop("email", None)
+    if email is None:
+        return signer
+    if not isinstance(email, str) or len(email) > 320:
+        raise HTTPException(status_code=422, detail="signer.email must be a string of at most 320 characters")
+    if not email.strip():
+        return signer
+    # A /1 statement says nothing about this email, so its signature must not be stored next to the email's hash.
+    # Tabs opened before /2 shipped send one: tell them to reload rather than call it a bad signature.
+    if statement_type(signer.get("passkey")) not in (None, STATEMENT_TYPE):
+        raise HTTPException(status_code=422, detail="this page is out of date: reload it and sign again")
+    signer["email_hash"] = _email_hash_or_503(email)
+    return signer
+
+
+def _email_hash_or_503(email: str) -> str:
+    try:
+        return email_hash(email)
+    except EmailHashUnavailable as exc:
+        logger.error(f"[Etch] Refusing to store a signer email: {exc}")
+        raise HTTPException(status_code=503, detail="Etch cannot store signer emails right now") from exc
+
+
+def _check_rate(request: Request, starts_document: bool) -> None:
+    limiter = _limiter if starts_document else _followon_limiter
+    if not limiter.check(_client_ip(request)):
+        what = f"{NEW_DOCUMENTS_PER_WINDOW} new documents" if starts_document else f"{FOLLOW_ON_EVENTS_PER_WINDOW} events"
+        raise HTTPException(
+            status_code=429,
+            detail=f"Rate limit: max {what} per IP per hour",
+            headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)},
+        )
+
+
 async def _claim_for(owner: str, document_id: str) -> None:
     """Before any leaf: refuse a namespace with nothing left, and record that it owns the document."""
     try:
@@ -434,6 +498,19 @@ async def _claim_for(owner: str, document_id: str) -> None:
     except Exception as exc:
         logger.warning(f"[Etch] Assent claim of {document_id} for {owner} failed: {exc!r}")
         raise HTTPException(status_code=503, detail="Database unavailable") from exc
+
+
+@assent_router.post("/v1/assent/email-hash", summary="The salted hash Etch stores for an email (anonymous)")
+async def get_email_hash(body: EmailHashRequest, request: Request) -> EmailHashResponse:
+    """What a new event stores in place of this email. A passkey statement names this hash, never the email,
+    and a sender uses it to recognise their approver's signature.
+
+    Anyone can ask, so this is a guessing oracle for the hashes on the chain; the tight per-IP limit (the same as
+    for new documents) is what keeps guessing slow."""
+    if not _email_hash_limiter.check(_client_ip(request)):
+        raise HTTPException(status_code=429, detail=f"Rate limit: max {EMAIL_HASHES_PER_WINDOW} email hashes per IP "
+                            "per hour", headers={"Retry-After": str(RATE_LIMIT_WINDOW_SECONDS)})
+    return EmailHashResponse(email_hash=_email_hash_or_503(body.email))
 
 
 async def _commit_event(event: AssentEvent) -> AssentReceipt:

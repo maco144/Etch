@@ -216,13 +216,13 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
     "method": "webauthn",
     "credential_id": "b64...",
     "passkey": {
-      "statement": "{\"type\":\"etch-assent-passkey/1\",\"document_id\":...,\"document_hash\":...,\"name\":...,\"email\":...}",
+      "statement": "{\"type\":\"etch-assent-passkey/2\",\"document_id\":...,\"document_hash\":...,\"name\":...,\"email_hash\":...}",
       "public_key": "b64 SPKI",
       "client_data_json": "b64...",
       "authenticator_data": "b64...",
       "signature": "b64..."
     },
-    "email": "alice@example.com",
+    "email_hash": "hex HMAC-SHA256...",
     "name": "Alice Smith"
   },
   "location": {
@@ -262,10 +262,17 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
   proof returns that text as `event_json`. `client_metadata` holds the signer's user agent, so it is
   left out and no endpoint returns it. Records written before this was added commit only to the PDF
   hash and document id; their proofs return `event_json: null`
+- `signer.email_hash` — *as built.* The browser sends `signer.email`; the server
+  swaps it for HMAC-SHA256(`ETCH_ASSENT_EMAIL_SALT`, lower-cased trimmed email) before anything is
+  stored, and refuses (422) an event that brings its own `email_hash`. With no salt set it refuses
+  any event with an email (503). `POST /v1/assent/email-hash` returns the same hash, so the passkey
+  statement and a sender checking its approver can name it. The salt is never in the repo: without
+  it nobody can test guessed emails against the chain offline. Events stamped before this keep the
+  plain `email` and a `/1` statement naming it; they are left as they are, and both still verify
 - **What that does not prove.** The signer types their own name and email. The chain proves what was
   entered and that it hasn't changed, not that it was true
 - `signer.passkey` — everything needed to check a passkey signature. The device signs SHA-256 of
-  `statement`, which names the document id, the PDF hash and the name and email shown, so the
+  `statement`, which names the document id, the PDF hash, the name shown and `email_hash`, so the
   signature can't be moved to another document or name. ES256 and RS256. The server rejects one that
   doesn't verify (422), and `fetch_signed` (`etch/passkey.py`) and the Verify page
   (`lib/passkey.ts`) check it again themselves. It proves the holder of that key signed. It doesn't
@@ -329,7 +336,9 @@ moving to Cloudflare R2 replaces two helpers and changes no HTTP behavior.
 The clock starts at `POST`; putting the signed copy back does not extend it. The
 token sidecar goes with the document. The chain, its events and receipts are not
 touched, so a signed PDF the parties kept still verifies. After expiry the
-document's `GET` returns 404.
+document's `GET` returns 404. Encrypted server backups may still hold the
+ciphertext for a limited time after that; it stays unreadable without the key
+in the link.
 
 `PUT` authorizes *before* reading the body, so a rejected caller never gets to
 push 15 MB at the server. It also 404s on a document that does not already exist,

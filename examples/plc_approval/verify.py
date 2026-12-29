@@ -57,6 +57,16 @@ def signature_ok(public_b64url: str, message: str, signature_b64: str) -> bool:
         return False
 
 
+def _statements(passkey: dict[str, str], approver: dict, document_id: str, document_sha256: str) -> list[dict]:
+    """What the approver's device may have signed. Since /2 the statement names Etch's salted hash of the email,
+    which nobody without Etch's salt can recompute; the registered key is what says who signed."""
+    said = json.loads(passkey["statement"])
+    common = {"document_id": document_id, "document_hash": document_sha256, "name": approver["name"]}
+    hashed = said.get("email_hash") if isinstance(said, dict) else None
+    return [{"type": "etch-assent-passkey/1", **common, "email": approver["email"]},
+            *([{"type": "etch-assent-passkey/2", **common, "email_hash": hashed}] if isinstance(hashed, str) else [])]
+
+
 def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str, document_sha256: str) -> bool:
     """Did the registered approver's own device sign this document, after a fingerprint, face or PIN check?
 
@@ -66,9 +76,7 @@ def passkey_ok(passkey: dict[str, str] | None, approver: dict, document_id: str,
         client_data, authenticator = (base64.b64decode(passkey[k]) for k in ("client_data_json", "authenticator_data"))
         client = json.loads(client_data)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(passkey["statement"].encode()).digest()).rstrip(b"=")
-        if (json.loads(passkey["statement"]) != {
-                "type": "etch-assent-passkey/1", "document_id": document_id, "document_hash": document_sha256,
-                "name": approver["name"], "email": approver["email"]}
+        if (json.loads(passkey["statement"]) not in _statements(passkey, approver, document_id, document_sha256)
                 or client["type"] != "webauthn.get" or client["challenge"] != challenge.decode()
                 or authenticator[32] & 0x05 != 0x05):  # present, and checked by the device
             return False

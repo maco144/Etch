@@ -9,6 +9,8 @@ import json
 import httpx
 import pytest
 
+from etch.assent_api import email_hash
+
 # ---------------------------------------------------------------------------
 # Fixtures — mirror the pattern used in test_records_api.py
 # ---------------------------------------------------------------------------
@@ -51,13 +53,14 @@ def _make_app():
 async def http():
     app, engine, originals = _make_app()
 
-    from etch.assent_api import _followon_limiter, _limiter, ensure_assent_namespace
+    from etch.assent_api import _email_hash_limiter, _followon_limiter, _limiter, ensure_assent_namespace
     from etch.models import Base
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     await ensure_assent_namespace()
     _limiter.reset()
     _followon_limiter.reset()
+    _email_hash_limiter.reset()
 
     transport = httpx.ASGITransport(app=app)
     client = httpx.AsyncClient(transport=transport, base_url="http://testserver")
@@ -255,7 +258,7 @@ class TestStamp:
         )
         assert res.status_code == 200
         body = res.json()
-        assert body["signer"] == signer
+        assert body["signer"] == {"method": "webauthn", "credential_id": "abc", "email_hash": email_hash("a@b.co")}
         assert body["location"] == loc
 
         # Chain read-back also carries signer/location on the signed event.
@@ -539,7 +542,9 @@ class TestPublicProof:
         proof = res.json()
         assert json.loads(proof["payload_json"])["event_sha256"] == _sha(proof["event_json"])
         event = json.loads(proof["event_json"])
-        assert (event["signer"], event["event_type"], event["event_index"]) == (signer, "signed", 1)
+        stored = {"method": "drawn", "name": "Zoë Ruiz", "email_hash": email_hash("zoe@example.com")}
+        assert (event["signer"], event["event_type"], event["event_index"]) == (stored, "signed", 1)
+        assert "zoe@example.com" not in res.text
         assert "SecretBrowser" not in res.text
         chain = await http.get("/v1/assent/chain/doc_abc123")
         assert chain.json()["chain_intact"] is True
@@ -675,7 +680,7 @@ class TestVerifyByHash:
         assert body["match_count"] == 1
         assert body["document_ids"] == ["doc_abc123"]
         assert body["events"][0]["event_type"] == "signed"
-        assert body["events"][0]["signer"]["email"] == "alice@example.com"
+        assert body["events"][0]["signer"] == {"method": "webauthn", "email_hash": email_hash("alice@example.com")}
 
     async def test_unknown_hash_404(self, http: httpx.AsyncClient):
         unseen = _sha("never-signed")

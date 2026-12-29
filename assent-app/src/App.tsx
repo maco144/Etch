@@ -53,6 +53,10 @@ export default function App() {
             <span>·</span>
             <span>Hash-only storage</span>
             <span>·</span>
+            <Link to={pathFor("privacy")} className="hover:text-text-dim no-underline">
+              Privacy
+            </Link>
+            <span>·</span>
             <a
               href="https://etch.locker"
               className="hover:text-text-dim no-underline"
