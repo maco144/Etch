@@ -8,6 +8,7 @@ import asyncio
 import copy
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -22,6 +23,7 @@ from examples.plc_approval import gateway as gw_mod
 from examples.plc_approval import plc
 from examples.plc_approval.verify import verify
 
+from .test_approval_replay import browser_verify
 from .test_approvers import new_key, sign_request, use_invite
 from .test_assent_agent import http  # noqa: F401  (fixture: the real routers on an in-memory database)
 
@@ -196,6 +198,35 @@ async def test_a_registered_approver_is_the_only_one_who_can_move_the_oven(rig):
         bad = copy.deepcopy(good)
         bad["approvals"][change.id]["approver_passkey"] = swap
         assert any(want in p for p in verify(bad, gw.root)["problems"])
+
+
+async def test_a_passkey_statement_must_name_the_email_hash_on_the_approvers_event(rig, tmp_path):
+    """A /2 statement names an email_hash nobody outside Etch can recompute: it must be the one Assent recorded."""
+    import base64
+    gw, _, client = rig
+    key = new_key()
+    await _registered(rig, key)
+    change = await gw.propose(378.0, "under-cured")
+    await sign_request(client, change.request, key, origin="http://testserver")
+    await gw.poll_approval()
+    good = gw.evidence()
+    statement = json.loads(good["approvals"][change.id]["approver_passkey"]["statement"])
+    i, approved = next((i, json.loads(r["signed_json"])) for i, r in enumerate(good["records"])
+                       if json.loads(r["signed_json"])["kind"] == "approved")
+    assert statement["type"] == "etch-assent-passkey/2"
+    assert approved["signer"]["email_hash"] == statement["email_hash"]
+    assert verify(good, gw.root)["ok"]
+
+    # Even the gateway's key holder, rebuilding a consistent chain, can't make it vouch for another email hash.
+    bad = copy.deepcopy(good)
+    _edit(bad["records"][i], signer={**approved["signer"], "email_hash": "0" * 64})
+    bad["records"][i]["signature"] = base64.b64encode(
+        gw.gateway_key.sign(bad["records"][i]["signed_json"].encode())).decode()
+    _rechain(bad)
+    want = [f"record {i + 1} (written): it was not signed with Dana Ruiz's registered passkey"]
+    assert verify(bad)["problems"] == want
+    if shutil.which("node"):  # the replay page's checker must agree
+        assert browser_verify(tmp_path, [good, bad], None)["out"] == [[], want]
 
 
 def _edit(entry, **changes):

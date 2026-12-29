@@ -60,6 +60,7 @@ class Change:
     signed_pdf: bytes | None = None
     assent_proof: dict[str, Any] | None = None
     approver_passkey: dict[str, Any] | None = None  # what the registered approver's device signed
+    approver_email_hash: str | None = None  # the email_hash on the approver's Assent event, which a /2 passkey names
 
 
 @dataclass
@@ -277,6 +278,7 @@ class Gateway:
         if signed["approved_by"]:
             event = json.loads((await self._assent_proof(signed["approved_by"]["record_id"]))["event_json"])
             change.approver_passkey = event["signer"]["passkey"]
+            change.approver_email_hash = event["signer"].get("email_hash")
         async with self._lock:
             if change.state == "waiting":  # not rejected while we were downloading
                 change.signed_pdf = Path(signed["path"]).read_bytes()
@@ -301,6 +303,8 @@ class Gateway:
                 raise Refused(f"it moved to {self.show(current)} after this was proposed; propose it again")
             by = signed["approved_by"]
             change.signer = {k: by[k] for k in ("name", "email")} if by else signed["signatures"][-1]["signer"]
+            if by and change.approver_email_hash:  # so the offline verifiers can hold a /2 passkey statement to it
+                change.signer["email_hash"] = change.approver_email_hash
             await self._commit("approved", {
                 "change_id": change.id, "proposal_sha256": change.proposal_sha256, "will_write": change.after,
                 "signed_pdf_sha256": signed["sha256"], "assent_record_id": signed["proof"]["record_id"],
