@@ -13,7 +13,7 @@ from __future__ import annotations
 import secrets
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text
+from sqlalchemy import Column, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase
 
 
@@ -176,6 +176,23 @@ class BillingPayment(Base):
     payment_id = Column(String(64), nullable=False, unique=True)
     namespace_id = Column(String(64), nullable=False, index=True)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class BillingAlarm(Base):
+    """
+    Something an operator must look at in Square (etch.billing _alarm), once per namespace and key. `etch-billing
+    alarms` lists those not yet sent and marks them sent, so none is lost with the container's log and none repeats.
+    """
+
+    __tablename__ = "etch_billing_alarms"
+    __table_args__ = (UniqueConstraint("namespace_id", "key", name="uq_billing_alarm"),)
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    namespace_id = Column(String(64), nullable=False)
+    key = Column(String(160), nullable=False)
+    message = Column(Text, nullable=False)   # namespace, Square ids, amounts; never customer data
+    raised_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    sent_at = Column(DateTime, nullable=True, index=True)
 
 
 # ---------------------------------------------------------------------------

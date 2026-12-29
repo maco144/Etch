@@ -1,9 +1,9 @@
-# Sends each new "Billing ALARM:" line from etch's log through /opt/services/.alert.sh (deploy/etch-billing-alarms.sh).
+# Sends each billing alarm not yet sent (etch-billing alarms) through /opt/services/.alert.sh (deploy/etch-billing-alarms.sh).
 # Install with etch-billing-alarms.timer:
 #   sudo cp deploy/etch-billing-alarms.{service,timer} /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now etch-billing-alarms.timer
 [Unit]
-Description=Etch: alert on Billing ALARM log lines
+Description=Etch: send billing alarms
 After=docker.service
 Requires=docker.service
 

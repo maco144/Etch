@@ -50,9 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   It also cancels the subscription started by a payment it doesn't count (wrong amount, or an old page paid while
   the plan is on), keeps the plan on while a paid checkout's subscription is unfound, keeps looking for that
   subscription after a new purchase, and `etch-billing attach-subscription` attaches one found by hand.
-- **Billing alarms reach Alex.** `deploy/etch-billing-alarms.timer` sends each new `Billing ALARM:` line from etch's
-  log through rising-services' `.alert.sh`, once, and alarms when it can't read the log. The alarms no longer name
-  the Square customer id, only the namespace and Square payment or dispute ids.
+- **Billing alarms reach Alex.** Each alarm is saved in `etch_billing_alarms`; `deploy/etch-billing-alarms.timer`
+  runs the new `etch-billing alarms` in the container, sends each one not yet sent through rising-services'
+  `.alert.sh` and marks it sent, so none is lost when the container is recreated and none repeats. A check that
+  can't run alarms too. The alarms no longer name the Square customer id, only the namespace and Square payment or
+  dispute ids.
 - **Portable approval receipt.** `etch-assent-receipt export <document_id>` writes one file with the signed PDF,
   the document's events and proofs, and the registered approver's public key; `verify <file>` checks it with no
   network. A changed PDF, another passkey or an edited event fails. For signatures that hold only the email's
