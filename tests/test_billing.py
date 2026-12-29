@@ -566,3 +566,17 @@ async def test_an_old_page_paid_at_the_wrong_price_keeps_the_open_checkout(http,
     square.pay(new_url)
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_an_old_page_whose_payment_is_still_going_through_is_kept_past_the_few_days(http, square):
+    ns, headers = await _namespace()
+    old_url, _ = await _two_checkouts(http, square, headers, ns)
+    payment = square.pay(old_url)
+    payment["status"] = "APPROVED"
+    record = await billing._get(ns)
+    record["old_checkouts"][0]["closed_at"] -= billing.LINK_DAYS * 86400 + 1
+    await billing._save(ns, record)
+    await billing.sweep()
+    payment["status"] = "COMPLETED"
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"

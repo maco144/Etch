@@ -327,10 +327,10 @@ def _with_old(record: Record, old: list[Record]) -> Record:
 def _retire(record: Record, checkout: Record, watch: bool = False) -> Record:
     """*record* without *checkout*. With *watch*, a closed page whose payment may still be going
     through, it stays among old_checkouts for LINK_DAYS."""
-    old = [c for c in record.get("old_checkouts", []) if c is not checkout]
+    old = [c for c in record.get("old_checkouts", []) if c["order_id"] != checkout["order_id"]]
     if watch:
         old.append({**checkout, "closed_at": time.time()})
-    if checkout is record.get("pending"):
+    if (record.get("pending") or {}).get("order_id") == checkout["order_id"]:
         record = {k: v for k, v in record.items() if k != "pending"}
     return _with_old(record, old)
 
@@ -345,8 +345,13 @@ async def _delete_link(link_id: str) -> None:
 
 async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Record:
     """*record* with a finished payment on one of its checkouts placed, if there is one."""
-    record = _with_old(record, [c for c in record.get("old_checkouts", [])
-                                if time.time() - c["closed_at"] < LINK_DAYS * 86400])
+    old = []
+    for c in record.get("old_checkouts", []):
+        # Kept past LINK_DAYS while a payment on it is still going through, so none is ever lost.
+        if time.time() - c["closed_at"] < LINK_DAYS * 86400 or any(
+                p.get("status") not in ("FAILED", "CANCELED") for p in await _order_payments(c["order_id"], None)):
+            old.append(c)
+    record = _with_old(record, old)
     for checkout in _checkouts(record):
         payment = await _completed_payment(checkout["order_id"], payment_id)
         if not payment or payment["id"] == record.get("payment_id"):
@@ -359,10 +364,11 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
         elif record.get("state") in LIVE:
             # An old page and a newer one both paid: the plan is already on.
             _alarm(record, f"twice:{payment['id']}", "%s: payment %s paid an older checkout while already on the "
-                   "paid plan; refund it and cancel any subscription it started", ns, payment["id"])
+                   "paid plan (paid by %s, subscription %s); refund it and cancel the subscription it started, "
+                   "not that one", ns, payment["id"], record.get("payment_id"), record.get("subscription_id"))
         elif await _claim_payment(ns, payment["id"]):
             pending = record.get("pending")
-            if pending and pending is not checkout:
+            if pending and pending["order_id"] != checkout["order_id"]:
                 # Paid on an old page: close the newer one so it can't be paid as well.
                 await _delete_link(pending["link_id"])
                 record = _retire(record, pending, watch=True)
