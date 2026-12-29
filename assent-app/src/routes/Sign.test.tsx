@@ -109,7 +109,7 @@ describe("Sign, self-sign", () => {
 describe("Sign, signing while a field is still being written", () => {
   /** Self-sign, `created` written, one signature box placed whose `field_added` the server hasn't answered yet. */
   async function placedFieldAwaitingServer() {
-    let answer!: { resolve: (r: AssentReceipt) => void; reject: (e: Error) => void };
+    let answer!: { resolve: () => void; reject: (e: Error) => void };
     api.stampEvent.mockImplementation((e) =>
       e.event_type === "field_added"
         ? new Promise<AssentReceipt>((resolve, reject) => (answer = { resolve: () => resolve(receipt(e)), reject }))
@@ -129,7 +129,7 @@ describe("Sign, signing while a field is still being written", () => {
 
   it("writes `signed` after the field it sits on, with the next index", async () => {
     const answer = await placedFieldAwaitingServer();
-    answer.resolve(receipt({}));
+    answer.resolve();
     await waitFor(() => expect(stamped()).toHaveLength(3));
     expect(stamped().map((e) => [e.event_type, e.event_index])).toEqual([
       ["created", 0],
