@@ -36,7 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Before sales open it also: checks each payment's amount and currency against the price asked; ends the plan and
   cancels the subscription on a chargeback (found by the sweep when the webhook is lost); keeps looking for a paid
   checkout's lost subscription, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
-  refund on the newest paid period; and refuses the sandbox on every form of the public addresses.
+  refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
+  payment made on an old checkout page after a newer checkout replaced it.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
   write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
 

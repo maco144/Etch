@@ -62,6 +62,10 @@ How it stays safe:
   an older period changes nothing. **A partial refund changes nothing:** the plan stays and renews; to end it as
   well, cancel it (or refund in full).
 - A renewal that fails keeps the plan for 14 days, then ends it.
+- A closed checkout page stays watched for 3 days, since a payment on it may still be going through (say, a page
+  left open in the customer's browser when a newer checkout replaced it). Such a payment gives the plan like any
+  other and closes the newer page. If the plan is already on by then, it gives nothing and raises an alarm: refund it
+  in Square and cancel any subscription it started.
 - A chargeback (a dispute on a payment for the namespace: its first payment, or a renewal matched by order to its
   subscription's invoices; any state but `WON` or `INQUIRY_CLOSED`) raises an alarm, ends the paid plan at once (`billing.state: disputed`) and cancels the subscription. The sweep also lists Square's disputes, so a lost
   webhook is caught within the hour. Winning the dispute later does not give the plan back by itself: set it with
