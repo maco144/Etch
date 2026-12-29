@@ -13,10 +13,17 @@ Builds to `../site/assent/`, served by Caddy at `/assent/*`.
 npm install
 npm run dev        # Vite dev server on :5173, proxies /v1 → localhost:8100
 npm run lint       # tsc --noEmit
-npm test           # vitest: the scan engine and PDF assembly
+npm test           # vitest: libs, the PDF flattening, and the Sign/Send/Verify pages (jsdom)
+npm run test:e2e   # Playwright: self-sign and send-to-sign end to end against a throwaway local server
 npm run scan:fixtures -- photo.jpg --out /tmp/out   # run real photos through the scanner
 npm run build      # tsc --noEmit && vite build → ../site/assent/
 ```
+
+`test:e2e` starts its own Etch API (fresh SQLite in a temp folder, port 8199) and
+a production build on port 5199, then drives Chromium through drop → sign →
+finalize → verify, and reopens a used `/sign` link. It needs the Python package
+installed (`pip install -e ".[dev]"`; set `ETCH_PYTHON` if `python` is not that
+venv) and a browser (`npx playwright install chromium`).
 
 The dev server proxies `/v1` to `http://localhost:8100`, so run the Etch API
 alongside it:
