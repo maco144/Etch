@@ -314,25 +314,80 @@ async def _read_subscription(record: Record, first_refunded: bool) -> Record:
     return {**record, "state": state, "until": until, "pay_url": pay_url}
 
 
+def _checkouts(record: Record) -> list[Record]:
+    """The checkouts a payment may still arrive on: the open one, then those closed in the last LINK_DAYS."""
+    return [c for c in (record.get("pending"), *record.get("old_checkouts", [])) if c]
+
+
+def _with_old(record: Record, old: list[Record]) -> Record:
+    out = {k: v for k, v in record.items() if k != "old_checkouts"}
+    return {**out, "old_checkouts": old} if old else out
+
+
+def _retire(record: Record, checkout: Record, watch: bool = False) -> Record:
+    """*record* without *checkout*. With *watch*, a closed page whose payment may still be going
+    through, it stays among old_checkouts for LINK_DAYS."""
+    old = [c for c in record.get("old_checkouts", []) if c["order_id"] != checkout["order_id"]]
+    if watch:
+        old.append({**checkout, "closed_at": time.time()})
+    if (record.get("pending") or {}).get("order_id") == checkout["order_id"]:
+        record = {k: v for k, v in record.items() if k != "pending"}
+    return _with_old(record, old)
+
+
+async def _delete_link(link_id: str) -> None:
+    try:
+        await _square("DELETE", f"/v2/online-checkout/payment-links/{link_id}")
+    except SquareError as exc:
+        if exc.status != 404:   # 404: already gone, which is what we want
+            raise
+
+
+async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Record:
+    """*record* with a finished payment on one of its checkouts placed, if there is one."""
+    old = []
+    for c in record.get("old_checkouts", []):
+        # Kept past LINK_DAYS while a payment on it is still going through, so none is ever lost.
+        if time.time() - c["closed_at"] < LINK_DAYS * 86400 or any(
+                p.get("status") not in ("FAILED", "CANCELED") for p in await _order_payments(c["order_id"], None)):
+            old.append(c)
+    record = _with_old(record, old)
+    for checkout in _checkouts(record):
+        payment = await _completed_payment(checkout["order_id"], payment_id)
+        if not payment or payment["id"] == record.get("payment_id"):
+            continue
+        price = checkout.get("price") or _price()
+        if payment.get("amount_money") != price:
+            # Not counted, and the checkout is let go so the customer can buy again.
+            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund "
+                   "it and cancel any subscription it started", ns, payment["id"], payment.get("amount_money"), price)
+        elif record.get("state") in LIVE:
+            # An old page and a newer one both paid: the plan is already on.
+            _alarm(record, f"twice:{payment['id']}", "%s: payment %s paid an older checkout while already on the "
+                   "paid plan (paid by %s, subscription %s); refund it and cancel the subscription it started, "
+                   "not that one", ns, payment["id"], record.get("payment_id"), record.get("subscription_id"))
+        elif await _claim_payment(ns, payment["id"]):
+            pending = record.get("pending")
+            if pending and pending["order_id"] != checkout["order_id"]:
+                # Paid on an old page: close the newer one so it can't be paid as well.
+                await _delete_link(pending["link_id"])
+                record = _retire(record, pending, watch=True)
+            record = _retire(record, checkout)
+            return _with_old({"tier": record.get("tier"), "asked_at": checkout["asked_at"],
+                              "alarms": record.get("alarms", []), "payment_id": payment["id"],
+                              "customer_id": payment.get("customer_id"), "paid_at": _timestamp(payment["created_at"])},
+                             record.get("old_checkouts", []))
+        else:
+            continue   # another namespace's payment
+        record = _retire(record, checkout)
+    return record
+
+
 async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
     before = await _get(ns)
     if before is None:
         return None
-    record = dict(before)
-    pending = record.get("pending")
-    if pending:
-        payment = await _completed_payment(pending["order_id"], payment_id)
-        price = pending.get("price") or _price()
-        if payment and payment.get("amount_money") != price:
-            # Not counted, and the checkout is let go so the customer can buy again.
-            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund "
-                   "it and cancel any subscription it started", ns, payment["id"], payment.get("amount_money"), price)
-            record.pop("pending")
-            payment = None
-        if payment and await _claim_payment(ns, payment["id"]):
-            record = {"tier": record.get("tier"), "asked_at": pending["asked_at"], "alarms": record.get("alarms", []),
-                      "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
-                      "paid_at": _timestamp(payment["created_at"])}
+    record = await _place_payment(ns, dict(before), payment_id)
     if record.get("payment_id"):
         first = (await _square("GET", f"/v2/payments/{record['payment_id']}"))["payment"]
         record["customer_id"] = record.get("customer_id") or first.get("customer_id")
@@ -388,14 +443,10 @@ async def _close_link(ns: str, record: Record) -> Record:
     pending = record.get("pending")
     if not pending:
         return record
-    try:
-        await _square("DELETE", f"/v2/online-checkout/payment-links/{pending['link_id']}")
-    except SquareError as exc:
-        if exc.status != 404:   # 404: already gone, which is what we want
-            raise
+    await _delete_link(pending["link_id"])
     if any(p.get("status") not in ("FAILED", "CANCELED") for p in await _order_payments(pending["order_id"], None)):
         return record
-    return {k: v for k, v in record.items() if k != "pending"}
+    return _retire(record, pending, watch=True)
 
 
 async def checkout(ns: str) -> str:
@@ -521,7 +572,7 @@ async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]
         return [(n, None) for n in await _paid_by(refund["payment_id"], records)]
     if payment:
         return [(n, payment.get("id")) for n, r in records.items()
-                if r.get("pending") and r["pending"]["order_id"] == payment.get("order_id")]
+                if any(c["order_id"] == payment.get("order_id") for c in _checkouts(r))]
     if sub:
         return [(n, None) for n, r in records.items() if r.get("subscription_id") == sub.get("id")
                 or (r.get("payment_id") and not r.get("subscription_id") and r.get("customer_id") == sub.get("customer_id"))]
@@ -547,7 +598,7 @@ async def sweep() -> None:
         logger.warning("Billing: disputes not checked: %s", exc)
     for ns, record in (await _load()).items():
         unfound = record.get("payment_id") and not record.get("subscription_id")
-        if not record.get("pending") and record.get("state") not in (*LIVE, "unpaid") and not unfound:
+        if not _checkouts(record) and record.get("state") not in (*LIVE, "unpaid") and not unfound:
             continue
         try:
             async with lock(ns):
