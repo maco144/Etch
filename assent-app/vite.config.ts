@@ -30,7 +30,8 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/v1": {
-        target: "http://localhost:8100",
+        // The browser test points this at its own throwaway Etch server.
+        target: process.env.ETCH_API_PROXY ?? "http://localhost:8100",
         changeOrigin: true,
       },
     },
@@ -40,6 +41,6 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "src/**/*.test.tsx"],
   },
 });

@@ -528,21 +528,38 @@ export default function Sign() {
     [],
   );
 
+  /**
+   * Append one event after `created`, one at a time. Placing a field writes in the background, so
+   * without a queue a quick "sign" read the same event_index as the field still in flight and the
+   * server refused it (409). The index is read when the write actually starts, and moves on only
+   * once the server accepted it.
+   */
+  const chainTailRef = useRef<Promise<unknown>>(Promise.resolve());
+  const appendEvent = (event: (eventIndex: number) => AssentEventPayload): Promise<AssentReceipt> => {
+    const run = chainTailRef.current.then(async () => {
+      const receipt = await stampEvent(event(eventIndexRef.current));
+      eventIndexRef.current += 1;
+      return receipt;
+    });
+    chainTailRef.current = run.catch(() => undefined);
+    return run;
+  };
+
   const emitFieldAdded = async (loc: FieldLocation) => {
     if (!lastHashRef.current) return;
     if (!(await ensureCreated())) return;
     try {
-      await stampEvent(
+      const hash = lastHashRef.current;
+      await appendEvent((eventIndex) =>
         buildEvent({
           documentId,
           eventType: "field_added",
-          documentHash: lastHashRef.current, // unchanged — we only recorded intent
-          parentHash: lastHashRef.current,
-          eventIndex: eventIndexRef.current,
+          documentHash: hash, // unchanged — we only recorded intent
+          parentHash: hash,
+          eventIndex,
           location: loc,
         }),
       );
-      eventIndexRef.current += 1;
     } catch (err) {
       setError(errorText(err, "Could not register the field placement."));
     }
@@ -652,13 +669,14 @@ export default function Sign() {
         // would have written, then the signature on top.
         await emitFieldAdded({ page: target.page, x: target.x, y: target.y, width: target.width, height: target.height });
       }
-      await stampEvent(
+      const hash = lastHashRef.current;
+      await appendEvent((eventIndex) =>
         buildEvent({
           documentId,
           eventType: "signed",
-          documentHash: lastHashRef.current,
-          parentHash: lastHashRef.current,
-          eventIndex: eventIndexRef.current,
+          documentHash: hash,
+          parentHash: hash,
+          eventIndex,
           location: target,
           signer: {
             method: sig.mode,
@@ -669,7 +687,6 @@ export default function Sign() {
           },
         }),
       );
-      eventIndexRef.current += 1;
 
       setSignatureFields((prev) =>
         prev.map((f) =>
@@ -756,16 +773,10 @@ export default function Sign() {
       });
 
       const finalizedHash = await sha256(flattened);
-      const finalizedReceipt = await stampEvent(
-        buildEvent({
-          documentId,
-          eventType: "finalized",
-          documentHash: finalizedHash,
-          parentHash: lastHashRef.current,
-          eventIndex: eventIndexRef.current,
-        }),
+      const parentHash = lastHashRef.current;
+      const finalizedReceipt = await appendEvent((eventIndex) =>
+        buildEvent({ documentId, eventType: "finalized", documentHash: finalizedHash, parentHash, eventIndex }),
       );
-      eventIndexRef.current += 1;
       lastHashRef.current = finalizedHash;
 
       // Recipient flow: re-encrypt the flattened PDF with the same key the
@@ -911,7 +922,12 @@ export default function Sign() {
   // --- Render ------------------------------------------------------------
 
   if (!bytes) {
-    return (
+    // A sent link that can't be opened never gets bytes: say why instead of loading forever.
+    return error ? (
+      <div className="max-w-xl mx-auto p-16">
+        <div className="card border-danger/40 bg-danger/10 p-4 text-sm text-danger">{error}</div>
+      </div>
+    ) : (
       <div className="p-16 text-center text-text-dim">Loading document…</div>
     );
   }

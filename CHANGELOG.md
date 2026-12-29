@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Assent: tests for the signing pages.** Vitest covers Sign, Send, Verify, the PDF flattening and host routing;
+  `npm run test:e2e` runs self-sign and send-to-sign in Chromium against a throwaway local server.
+
 - **Pages and docs say what a proof shows.** Checking a proof shows that Etch's records agree. Etch publishes no root
   elsewhere yet, so a proof can't rule out Etch rewriting its own chain. Wording that promised more is gone. The
   structure is called a hash chain, not a Merkle tree (the `mmr_root` field keeps its name). The Assent pages and spec make no e-signature statute or signature-level
@@ -77,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Never edit `debrief.json`: its stamp is permanent, and `tests/test_debrief.py` fails if the files drift from it.
 
 ### Fixed
+
+- **Assent: signing right after placing a field no longer fails.** Placing a field writes to the chain in the
+  background; a signature tapped before that write came back used the same event index and was refused (409).
+  Chain writes on the Sign page now go one at a time.
+- **Assent: a sent link that can't be opened says why.** It used to show "Loading document…" forever.
 
 - **A save that commits but then errors no longer forks the chain.** Records, DOOH and Assent now drop the
   namespace's cached chain when a save fails, so the next write rebuilds it from the database instead of reusing the

@@ -14,3 +14,7 @@ venv/
 
 # Internal/private docs — never commit
 docs/_private/
+
+# Playwright
+assent-app/test-results/
+assent-app/playwright-report/
