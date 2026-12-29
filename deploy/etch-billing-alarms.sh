@@ -16,7 +16,7 @@ flock -n 9 || exit 0
 
 err=$(mktemp) && trap 'rm -f "$err"' EXIT
 # A wedged docker daemon is a check that can't run too, not a run that holds the lock forever.
-alarms() { timeout 120 docker compose exec -T etch python -m etch.plans alarms "$@" 2>"$err"; }
+alarms() { timeout 120 docker compose exec -T etch etch-billing alarms "$@" 2>"$err"; }
 failed() {
   [ -e "$STATE/failing" ] || alert_send "[rising] Etch billing alarm check FAILED" \
     "etch-billing alarms $1 failed or hung, so billing alarms are not being sent until it works again:
@@ -25,19 +25,24 @@ $(grep -iE 'error|denied|no such|cannot|not running' "$err" | tail -n 3)" && tou
 }
 
 list=$(alarms) || failed "(list)"
+# Sent by an earlier run whose --sent failed: marked below, never sent again.
+touch "$STATE/unmarked" || failed "(state)"
+mapfile -t sent < "$STATE/unmarked"
 status=0
-sent=()
 while IFS=$'\t' read -r id raised message; do
   [ -n "$id" ] || continue
+  grep -qx "$id" "$STATE/unmarked" && continue
+  # stdin is the list, so alert_send must not read it.
   if alert_send "[rising] Etch Billing ALARM" "$message
 
-Raised: $raised. What to do: docs/BILLING.md in Etch."; then
+Raised: $raised. What to do: docs/BILLING.md in Etch." </dev/null; then
     sent+=("$id")
+    echo "$id" >> "$STATE/unmarked"
   else
     status=1   # not marked sent, so the next run sends it again
   fi
 done <<< "$list"
-# Sent but not marked would repeat at the next run, so that is a failed check too.
 [ ${#sent[@]} = 0 ] || alarms --sent "${sent[@]}" >/dev/null || failed "--sent"
+: > "$STATE/unmarked"
 rm -f "$STATE/failing"
 exit $status

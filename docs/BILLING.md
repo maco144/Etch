@@ -99,8 +99,10 @@ How it stays safe:
   and marks it sent (`etch-billing alarms --sent ID…`), so none is lost when a deploy recreates the container and
   none repeats. A check that can't run (container down, database unreachable, a hang) is an alarm too, once until it
   runs again; alarms raised meanwhile are sent when it does. Without that library it can't alert at all: the unit
-  fails, visible only in `systemctl --failed`. Alarms raised before this table existed were sent from the log and
-  are not sent again.
+  fails, visible only in `systemctl --failed`. Alarms raised before this table existed are only in the log and
+  are not raised again, so run the old check once (`sudo systemctl start etch-billing-alarms`) before deploying
+  the version that adds it. If `--sent` fails after a send, the ids sent wait in the state folder's `unmarked` and
+  are marked at the next run, not sent again.
 - `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
   `assent.to` (any subdomain, case, port, trailing dot or look-alike dot), has a user part (`https://etch.locker@…`)
   or can't be read as a plain `http(s)://host` address, so sandbox can't run on the public site by accident.

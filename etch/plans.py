@@ -152,7 +152,3 @@ def main(argv: list[str] | None = None) -> None:
         print(json.dumps(await account_summary(args.namespace_id)))
 
     asyncio.run(run())
-
-
-if __name__ == "__main__":
-    main()

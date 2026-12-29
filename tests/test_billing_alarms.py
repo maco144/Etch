@@ -28,11 +28,12 @@ def run(tmp_path):
     sent, calls = tmp_path / "sent", tmp_path / "calls"
     bin_ = tmp_path / "bin"
     bin_.mkdir()
-    # docker compose exec -T etch python ARGS...: ARGS run here, unless the container is "down".
+    # docker compose exec -T etch CMD ARGS...: CMD (installed with etch) runs here, unless the container is "down".
     (bin_ / "docker").write_text(
         f'#!/bin/bash\necho "$*" >> {calls}\n'
         f'[ -e {tmp_path}/container-down ] && {{ echo "service \\"etch\\" is not running" >&2; exit 1; }}\n'
-        f'exec {sys.executable} "${{@:6}}"\n')
+        f'[ -e {tmp_path}/mark-down ] && [[ "$*" == *--sent* ]] && exit 1\n'
+        f'exec {Path(sys.executable).parent}/"$5" "${{@:6}}"\n')
     (bin_ / "docker").chmod(0o755)
     lib = tmp_path / "alert.sh"
     lib.write_text(f'alert_send() {{ [ -e {tmp_path}/down ] && return 1; printf "%s\\n%s\\n--\\n" "$1" "$2" >> {sent}; }}\n')
@@ -80,6 +81,25 @@ def test_alarms_raised_while_the_container_is_down_are_sent_when_it_is_back(run)
     assert code == 0 and sent.count("Etch Billing ALARM") == 2 and "payment p1" in sent
     (run.tmp / "container-down").touch()
     assert run()[1].count("check FAILED") == 2                  # a new outage is news again
+
+
+def test_an_alarm_sent_but_not_marked_is_not_sent_again(run):
+    (run.tmp / "mark-down").touch()
+    code, sent = run("p1")
+    assert code == 1 and sent.count("Etch Billing ALARM") == 1 and sent.count("check FAILED") == 1
+    run("p2")
+    code, sent = run()
+    assert code == 1 and sent.count("Etch Billing ALARM") == 2 and "payment p2" in sent   # p1 not again
+    (run.tmp / "mark-down").unlink()
+    assert run() == (0, sent)                                   # both marked now, and nothing repeats
+    assert run() == (0, sent)
+
+
+def test_an_alert_send_that_reads_stdin_does_not_eat_the_list(run, tmp_path):
+    lib = tmp_path / "alert.sh"
+    lib.write_text(lib.read_text().replace("{ ", "{ cat >/dev/null; ", 1))
+    code, sent = run("p1", "p2", "p3")
+    assert code == 0 and sent.count("Etch Billing ALARM") == 3
 
 
 def test_without_the_alert_library_it_fails_loudly(run, tmp_path):
