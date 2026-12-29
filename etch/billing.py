@@ -447,8 +447,9 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
                 # The purchase this one replaces never found its subscription: keep looking, to stop it.
                 strays = [*strays, {k: record[k] for k in ("payment_id", "customer_id", "asked_at", "paid_at")}]
             return _with_old({"tier": record.get("tier"), "asked_at": checkout["asked_at"], "strays": strays,
-                              "old_subscriptions": olds, "alarms": record.get("alarms", []), "payment_id": payment["id"],
-                              "customer_id": payment.get("customer_id"), "paid_at": _timestamp(payment["created_at"])},
+                              "old_subscriptions": olds, "alarms": record.get("alarms", []),
+                              "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
+                              "paid_at": _timestamp(payment["created_at"])},
                              record.get("old_checkouts", []))
         else:
             continue   # another namespace's payment
@@ -648,7 +649,12 @@ async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[tuple[st
         for p in _purchases(r):
             if not p.get("subscription_id") or p.get("customer_id") != paid.get("customer_id"):
                 continue
-            sub = (await _square("GET", f"/v2/subscriptions/{p['subscription_id']}"))["subscription"]
+            try:
+                sub = (await _square("GET", f"/v2/subscriptions/{p['subscription_id']}"))["subscription"]
+            except SquareError as exc:
+                if exc.status != 404:   # gone from Square: it renews nothing, so it matches nothing
+                    raise
+                continue
             for i in sub.get("invoice_ids") or []:
                 if (await _square("GET", f"/v2/invoices/{i}"))["invoice"].get("order_id") == paid.get("order_id"):
                     found.append((n, p["subscription_id"]))
@@ -675,7 +681,8 @@ async def _chargeback(dispute: dict[str, Any]) -> None:
             before = dict(record)
             # A first payment is this purchase's only if it is the record's; a renewal only if it
             # renewed the record's own subscription, not a stray's or an earlier purchase's.
-            current = record.get("payment_id") == payment_id if sub_id is None else record.get("subscription_id") == sub_id
+            current = (record.get("payment_id") == payment_id if sub_id is None
+                       else record.get("subscription_id") == sub_id)
             if state in LOST_DISPUTES:
                 _alarm(record, f"chargeback:{dispute_id}", "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
                        payment_id, state, "plan ended, subscription cancelled" if current

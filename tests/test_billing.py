@@ -576,6 +576,10 @@ async def test_a_chargeback_on_an_earlier_subscriptions_renewal_raises_an_alarm_
                                  "customer_id": "CUST", "amount_money": {"amount": 1900, "currency": "USD"}}
     first["status"] = "CANCELED"                                 # then ended
     await _buy(http, square, headers)                            # and the customer bought again
+    record = await billing._get(ns)
+    record["strays"] = [{"payment_id": "pay_s", "customer_id": "CUST", "asked_at": 0, "paid_at": 0,
+                         "subscription_id": "sub_gone"}]           # one Square no longer knows
+    await billing._save(ns, record)
     assert (await billing._get(ns))["subscription_id"] != first["id"]
     dispute = square.dispute(square.payments["pay_r"])
     dispute["state"] = "LOST"
