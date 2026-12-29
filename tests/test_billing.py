@@ -669,3 +669,80 @@ async def test_an_old_page_whose_payment_is_still_going_through_is_kept_past_the
     payment["status"] = "COMPLETED"
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
+
+
+# ── subscriptions Etch must stop: a payment not counted, a purchase replaced (card 1289) ──
+
+def _ago(thing, days):
+    thing["created_at"] = (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+
+async def test_a_payment_not_of_our_price_has_its_subscription_cancelled(http, square, caplog):
+    _, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    payment = square.pay(url, subscribe=False)
+    payment["amount_money"] = {"amount": 1, "currency": "USD"}
+    await http.post("/v1/billing/square", **event("payment", payment))
+    sub = square.subscribe(square.links[url.rsplit("/", 1)[1]])   # Square starts it a little later
+    await billing.sweep()
+    assert sub["canceled_date"]
+    assert (await _account(http, headers))["plan"] == "free"
+    assert any(sub["id"] in m and "cancelled" in m for m in _alarms(caplog))
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    mine = square.subscribe(square.links[url.rsplit("/", 1)[1]])  # buying again: never the new one
+    square.pay(url, subscribe=False)
+    await billing.sweep()
+    assert not mine.get("canceled_date") and (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_an_unfound_subscription_keeps_the_plan_and_can_be_cancelled_after_31_days(http, square, caplog):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    await http.post("/v1/billing/square", **event("payment", square.pay(url, subscribe=False)))
+    await _age(ns, asked_at=40 * 86400, paid_at=40 * 86400)
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"       # Square may still be charging them
+    res = await http.post("/v1/account/cancel", headers=headers)
+    assert res.status_code == 200 and res.json()["state"] in ("ending", "ended")
+    sub = square.subscribe(square.links[url.rsplit("/", 1)[1]])
+    _ago(sub, 40)
+    await billing.sweep()
+    assert sub["canceled_date"]
+
+
+async def test_a_new_purchase_keeps_looking_for_the_lost_subscription_and_stops_it(http, square, caplog):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    old_link = square.links[url.rsplit("/", 1)[1]]
+    lost = square.pay(url, subscribe=False)
+    await http.post("/v1/billing/square", **event("payment", lost))
+    await http.post("/v1/account/cancel", headers=headers)
+    await _age(ns, asked_at=40 * 86400, paid_at=40 * 86400)
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    await _buy(http, square, headers)                              # buys again; the new one is found
+    new = next(iter(square.subs.values()))
+    old = square.subscribe(old_link)                               # the lost one turns up at last
+    _ago(old, 40)
+    await billing.sweep()
+    assert old["canceled_date"] and not new.get("canceled_date")
+    assert (await _account(http, headers))["billing"]["state"] == "active"
+    assert any(old["id"] in m and lost["id"] in m for m in _alarms(caplog))
+
+
+async def test_the_operator_attaches_a_subscription_found_by_hand(http, square, monkeypatch):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    await http.post("/v1/billing/square", **event("payment", square.pay(url, subscribe=False)))
+    sub = square.subscribe(square.links[url.rsplit("/", 1)[1]])
+    sub["customer_id"] = "CUST_OTHER"                              # why Etch couldn't find it
+    with pytest.raises(LookupError):
+        await billing.attach(ns, "sub_nope")
+    await billing.attach(ns, sub["id"])
+    assert (await billing._get(ns))["subscription_id"] == sub["id"]
+    square.renewal_fails(sub, days_ago=billing.GRACE_DAYS + 1)
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"       # followed like any other
+    b, _ = await _namespace("other")
+    with pytest.raises(ValueError):
+        await billing.attach(b, sub["id"])                         # no payment of its own, and taken
