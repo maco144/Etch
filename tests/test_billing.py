@@ -67,6 +67,13 @@ async def _paid_count():
 
 # ── accounts and approval counts ──
 
+def test_plans_are_the_prices_and_allowances_alex_set():
+    """Alex, 2026-12-28. A change here is a price change: it needs his word, not just a green test."""
+    assert plans.PLANS["free"]["approvals_per_month"] == 10 and plans.PLANS["free"]["price_cents"] is None
+    assert plans.PLANS["pro"]["approvals_per_month"] == 500 and plans.PLANS["pro"]["price_cents"] == 1900
+    assert billing.CURRENCY == "USD" and plans.PAID_PLAN == "pro" and plans.DEFAULT_PLAN == "free"
+
+
 async def test_keyed_documents_count_when_finalized_and_anonymous_ones_never(http: httpx.AsyncClient):
     _, headers = await _namespace()
     assert (await _approve(http, "doc_anon")).status_code == 200

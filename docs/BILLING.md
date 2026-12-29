@@ -14,7 +14,8 @@ them all. When approvals this month plus held documents reach the allowance, a n
 documents already started can still finish. `GET /v1/account` shows the
 plan, the allowance and the count.
 
-Plans and prices live only in `PLANS` in `etch/plans.py`. **The numbers there are placeholders** until Alex sets them.
+Plans and prices live only in `PLANS` in `etch/plans.py`: Free is 10 approvals a month; Pro is 500 approvals a
+month for 19 US dollars a month. While sales are closed nothing shows a price or a buy button.
 
 A customer can never set their own plan. Only a Square payment (through `billing.sync`) or the operator can:
 
