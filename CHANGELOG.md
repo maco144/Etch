@@ -39,10 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verification work as before. The operator sets plans with `etch-billing`.
 - **Square checkout, switched off.** `etch/billing.py` sells the paid plan through Square's hosted checkout once the
   `SQUARE_*` settings and `ETCH_SALES_OPEN=1` are set; until then nothing changes. See `docs/BILLING.md`.
-  Before sales open it also: checks each payment's amount and currency against the price asked; ends the plan and
-  cancels the subscription on a chargeback (found by the sweep when the webhook is lost); keeps looking for a paid
-  checkout's lost subscription, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
-  refund on the newest paid period; and refuses the sandbox on every form of the public addresses.
+  Before sales open it also: checks each payment's amount and currency against the price asked; raises an alarm with
+  the answer-by date on an open chargeback, and ends the plan and cancels the subscription only once it is lost or
+  accepted, never a newer purchase's (found by the sweep when the webhook is lost); keeps looking for a paid
+  checkout's lost subscription, taking the one created closest to its payment and never another checkout's, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
+  refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
+  payment made on an old checkout page after a newer checkout replaced it.
 - **Billing alarms reach Alex.** `deploy/etch-billing-alarms.timer` sends each new `Billing ALARM:` line from etch's
   log through rising-services' `.alert.sh`, once, and alarms when it can't read the log. The alarms no longer name
   the Square customer id, only the namespace and Square payment or dispute ids.
@@ -52,8 +54,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   salted hash, `verify` says the email comes from the file and is not checked offline. It shows that the file and Etch's records
   agree; `--key` checks the approver's key against a fingerprint you hold, and `--root` checks one event's entry
   against a root you saved right after it.
-  refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
-  payment made on an old checkout page after a newer checkout replaced it.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its
   write token; `deploy/etch-assent-expire.timer` runs it daily. The chain and receipts stay. The Send page says so.
 
