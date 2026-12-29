@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   checkout's lost subscription, taking the one created closest to its payment and never another checkout's, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
   refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
   payment made on an old checkout page after a newer checkout replaced it.
+  It also cancels the subscription started by a payment it doesn't count (wrong amount, or an old page paid while
+  the plan is on), keeps the plan on while a paid checkout's subscription is unfound, keeps looking for that
+  subscription after a new purchase, and `etch-billing attach-subscription` attaches one found by hand.
 - **Billing alarms reach Alex.** `deploy/etch-billing-alarms.timer` sends each new `Billing ALARM:` line from etch's
   log through rising-services' `.alert.sh`, once, and alarms when it can't read the log. The alarms no longer name
   the Square customer id, only the namespace and Square payment or dispute ids.

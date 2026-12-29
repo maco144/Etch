@@ -480,7 +480,8 @@ async def test_a_payment_not_of_our_price_gives_nothing(http, square, caplog, mo
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "free"
     assert await _paid_count() == 0
-    assert len(_alarms(caplog)) == 1
+    assert len(_alarms(caplog)) == 2                           # not counted; its subscription cancelled
+    assert next(iter(square.subs.values()))["canceled_date"]
     assert (await http.post("/v1/account/checkout", headers=headers)).status_code == 200   # can buy again
 
 
@@ -631,7 +632,10 @@ async def test_paying_both_an_old_and_a_new_page_raises_an_alarm(http, square, c
     await billing.sweep()
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
-    assert len(_alarms(caplog)) == 1                            # refund the second one by hand
+    assert len(_alarms(caplog)) == 2                            # refund the second one by hand
+    first, second = square.subs.values()
+    assert (await billing._get(ns))["subscription_id"] == first["id"] and not first.get("canceled_date")
+    assert second["canceled_date"]                              # what the second one started is stopped
 
 
 async def test_an_old_page_is_watched_only_for_a_few_days(http, square):
@@ -650,7 +654,7 @@ async def test_an_old_page_paid_at_the_wrong_price_keeps_the_open_checkout(http,
     old_url, new_url = await _two_checkouts(http, square, headers, ns)
     square.pay(old_url)["amount_money"] = {"amount": 1, "currency": "JPY"}
     await billing.sweep()
-    assert len(_alarms(caplog)) == 1
+    assert len(_alarms(caplog)) == 2                            # not counted; its subscription cancelled
     assert (await billing._get(ns))["pending"]["url"] == new_url
     square.pay(new_url)
     await billing.sweep()
