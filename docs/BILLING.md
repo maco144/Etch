@@ -55,14 +55,15 @@ How it stays safe:
 - A payment id counts once (unique key on `etch_billing_payments.payment_id`), so repeated, late and out-of-order
   events change nothing.
 - A payment counts only if its amount and currency are exactly the price Etch asked for when it opened that
-  checkout. Any other amount gives nothing and raises an alarm: refund it in Square.
+  checkout. Any other amount gives nothing, lets that checkout go so the customer can buy again, and raises an
+  alarm: refund it in Square and cancel any subscription it started.
 - A refund is judged on the newest paid period: the newest paid invoice of the subscription, or the first payment
   if no renewal has been paid since. A full refund of that period ends the paid plan and stops renewal. A refund of
   an older period changes nothing. **A partial refund changes nothing:** the plan stays and renews; to end it as
   well, cancel it (or refund in full).
 - A renewal that fails keeps the plan for 14 days, then ends it.
-- A chargeback (a dispute on any of the namespace's payments, in any state) raises an alarm, ends the paid plan at
-  once (`billing.state: disputed`) and cancels the subscription. The sweep also lists Square's disputes, so a lost
+- A chargeback (a dispute on a payment for the namespace: its first payment, or a renewal matched by order to its
+  subscription's invoices; any state but `WON` or `INQUIRY_CLOSED`) raises an alarm, ends the paid plan at once (`billing.state: disputed`) and cancels the subscription. The sweep also lists Square's disputes, so a lost
   webhook is caught within the hour. Winning the dispute later does not give the plan back by itself: set it with
   `etch-billing set-plan` if you want to.
 - A paid checkout whose subscription Etch can't find keeps the plan for 31 days from the payment and is looked for

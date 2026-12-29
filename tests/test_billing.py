@@ -436,6 +436,7 @@ async def test_a_payment_not_of_our_price_gives_nothing(http, square, caplog, mo
     assert (await _account(http, headers))["plan"] == "free"
     assert await _paid_count() == 0
     assert len(_alarms(caplog)) == 1
+    assert (await http.post("/v1/account/checkout", headers=headers)).status_code == 200   # can buy again
 
 
 async def test_a_refund_is_decided_by_the_newest_paid_period(http, square):
@@ -466,3 +467,37 @@ def test_sandbox_is_refused_on_every_public_address(square, monkeypatch, url):
         with monkeypatch.context() as m:
             m.setenv(setting, url)
             assert billing.settings() is None, setting
+
+
+async def test_a_chargeback_ends_only_what_the_disputed_payment_paid_for(http, square, caplog):
+    _, headers = await _namespace()
+    _, other = await _namespace("other")
+    await _buy(http, square, headers)
+    await _buy(http, square, other)                              # same customer pays for both
+    elsewhere = {"id": "pay_d", "status": "COMPLETED", "order_id": "order_dicta", "customer_id": "CUST",
+                 "amount_money": {"amount": 500, "currency": "USD"}}
+    square.payments["pay_d"] = elsewhere                         # and for another product
+    square.dispute(elsewhere)
+    renewal = square.renew(next(iter(square.subs.values())))     # the first namespace's renewal
+    renewal["order_id"] = "order_renewal"
+    square.payments["pay_r"] = {"id": "pay_r", "status": "COMPLETED", "order_id": "order_renewal",
+                                 "customer_id": "CUST", "amount_money": {"amount": 1900, "currency": "USD"}}
+    won = square.dispute(square.payments["pay_r"])
+    won["state"] = "WON"
+    await billing.sweep()
+    assert [(await _account(http, h))["plan"] for h in (headers, other)] == ["pro", "pro"]
+    won["state"] = "EVIDENCE_REQUIRED"
+    billing._disputes_done.clear()                               # as after a restart
+    await billing.sweep()
+    assert [(await _account(http, h))["plan"] for h in (headers, other)] == ["free", "pro"]
+
+
+async def test_an_old_chargeback_never_ends_a_new_purchase(http, square, caplog):
+    _, headers = await _namespace()
+    square.dispute(await _buy(http, square, headers))
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    await _buy(http, square, headers)
+    billing._disputes_done.clear()                               # as after a restart
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"

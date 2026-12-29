@@ -70,6 +70,7 @@ _transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
 _warned: list[bool] = []
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _disputes_done: set[str] = set()   # disputes the sweep already handled in this process
+SETTLED_DISPUTES = ("WON", "INQUIRY_CLOSED")   # the money stayed with us: not a chargeback
 
 
 class SquareError(Exception):
@@ -323,8 +324,10 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
         payment = await _completed_payment(pending["order_id"], payment_id)
         price = pending.get("price") or _price()
         if payment and payment.get("amount_money") != price:
-            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund it",
-                   ns, payment["id"], payment.get("amount_money"), price)
+            # Not counted, and the checkout is let go so the customer can buy again.
+            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund "
+                   "it and cancel any subscription it started", ns, payment["id"], payment.get("amount_money"), price)
+            record.pop("pending")
             payment = None
         if payment and await _claim_payment(ns, payment["id"]):
             record = {"tier": record.get("tier"), "asked_at": pending["asked_at"], "alarms": record.get("alarms", []),
@@ -351,7 +354,7 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
             # They paid, so they get what they paid for while we keep looking (the sweep never stops:
             # Square may be charging them).
             if time.time() - record["paid_at"] > FIND_SECONDS:
-                _alarm(record, "no-subscription", "%s: payment %s has no subscription in Square; find it, or "
+                _alarm(record, f"no-subscription:{record['payment_id']}", "%s: payment %s has no subscription in Square; find it, or "
                        "cancel what charges customer %s", ns, record["payment_id"], record.get("customer_id"))
             ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
             live = "ending" if record.get("cancel_asked") else "active"
@@ -436,7 +439,7 @@ async def cancel(ns: str) -> Record | None:
             return record
         if not record.get("subscription_id"):
             # Cancelled as soon as the sweep finds it; until then an operator must look.
-            _alarm(record, "cancel-unfound", "%s asked to cancel, but its subscription isn't found; cancel it in "
+            _alarm(record, f"cancel-unfound:{record['payment_id']}", "%s asked to cancel, but its subscription isn't found; cancel it in "
                    "Square (customer %s)", ns, record.get("customer_id"))
             await _save(ns, {**record, "cancel_asked": True})
             return await _sync_locked(ns)
@@ -480,22 +483,33 @@ async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[str]:
         paid = (await _square("GET", f"/v2/payments/{payment_id}"))["payment"]
     except SquareError:
         return []
-    return [n for n, r in records.items() if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id")]
+    # A renewal's payment: the one customer may pay for several namespaces and products, so match
+    # the payment's order to an invoice of the namespace's subscription.
+    found = []
+    for n, r in records.items():
+        if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id"):
+            sub = (await _square("GET", f"/v2/subscriptions/{r['subscription_id']}"))["subscription"]
+            for i in sub.get("invoice_ids") or []:
+                if (await _square("GET", f"/v2/invoices/{i}"))["invoice"].get("order_id") == paid.get("order_id"):
+                    found.append(n)
+                    break
+    return found
 
 
-async def _chargeback(dispute_id: str) -> None:
-    """A dispute (chargeback): alarm, end the plan, cancel the subscription. Read back from Square first."""
-    dispute = (await _square("GET", f"/v2/disputes/{dispute_id}"))["dispute"]
-    payment_id = (dispute.get("disputed_payment") or {}).get("payment_id")
-    for ns in await _paid_by(payment_id, await _load()) if payment_id else []:
+async def _chargeback(dispute: dict[str, Any]) -> None:
+    """A dispute (chargeback): alarm, end the plan, cancel the subscription. *dispute* as read from Square."""
+    dispute_id, payment_id = dispute["id"], (dispute.get("disputed_payment") or {}).get("payment_id")
+    if dispute.get("state") in SETTLED_DISPUTES or not payment_id:
+        return
+    for ns in await _paid_by(payment_id, await _load()):
         async with lock(ns):
             record = await _get(ns)
-            if record and not record.get("disputed"):
+            # The alarm key outlives a later purchase, so an old dispute never ends a new plan.
+            if record and f"dispute:{dispute_id}" not in record.get("alarms", []):
                 _alarm(record, f"dispute:{dispute_id}", "%s: chargeback %s on payment %s (%s); plan ended, "
                        "subscription cancelled. Answer it in Square", ns, dispute_id, payment_id, dispute.get("reason"))
                 await _save(ns, {**record, "disputed": dispute_id})
             await _sync_locked(ns)
-    _disputes_done.add(dispute_id)
 
 
 async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]:
@@ -519,7 +533,7 @@ async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]
 async def handle_event(event: dict[str, Any]) -> None:
     dispute = ((event.get("data") or {}).get("object") or {}).get("dispute") or {}
     if dispute.get("id"):
-        return await _chargeback(dispute["id"])
+        return await _chargeback((await _square("GET", f"/v2/disputes/{dispute['id']}"))["dispute"])
     for ns, payment_id in await _namespaces_for(event):
         await sync(ns, payment_id)
 
@@ -553,8 +567,13 @@ async def _sweep_disputes() -> None:
     while True:
         page = await _square("GET", "/v2/disputes?" + urlencode(query))
         for d in page.get("disputes") or []:
-            if d["id"] not in _disputes_done:
-                await _chargeback(d["id"])
+            if d["id"] in _disputes_done:
+                continue
+            try:
+                await _chargeback(d)
+                _disputes_done.add(d["id"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Billing: dispute %s not checked: %s", d["id"], exc)
         if not page.get("cursor"):
             return
         query["cursor"] = page["cursor"]
