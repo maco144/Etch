@@ -70,7 +70,8 @@ _transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
 _warned: list[bool] = []
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 _disputes_done: set[str] = set()   # disputes the sweep already handled in this process
-SETTLED_DISPUTES = ("WON", "INQUIRY_CLOSED")   # the money stayed with us: not a chargeback
+LOST_DISPUTES = ("LOST", "ACCEPTED")           # the bank took the money back: the plan ends
+SETTLED_DISPUTES = ("WON", "INQUIRY_CLOSED")   # the money stayed with us: nothing changes
 
 
 class SquareError(Exception):
@@ -247,16 +248,33 @@ async def _find_subscription(ns: str, record: Record) -> str | None:
     The subscription this checkout started. Square links the two only through the
     customer, and one customer can pay for several namespaces.
     """
-    s = settings()
-    if not record.get("customer_id") or s is None:
+    s, customer = settings(), record.get("customer_id")
+    if not customer or s is None:
         return None
     found = (await _square("POST", "/v2/subscriptions/search", {"query": {"filter": {
-        "customer_ids": [record["customer_id"]], "location_ids": [s.location]}}})).get("subscriptions") or []
-    taken = {r.get("subscription_id") for n, r in (await _load()).items() if n != ns}
-    fits = [x for x in found
-            if x["id"] not in taken and x.get("plan_variation_id") == s.variation
+        "customer_ids": [customer], "location_ids": [s.location]}}})).get("subscriptions") or []
+    others = {n: r for n, r in (await _load()).items() if n != ns}
+    taken = {r.get("subscription_id") for r in others.values()}
+    fits = [x for x in found if x["id"] not in taken and x.get("plan_variation_id") == s.variation
             and _timestamp(x["created_at"]) >= record["asked_at"] - 60]
-    return max(fits, key=lambda x: x["created_at"])["id"] if fits else None
+    if not fits:
+        return None
+    # The same customer's other paid checkouts still without a subscription, placed or not yet.
+    rivals = [(r["asked_at"], r["paid_at"]) for r in others.values()
+              if r.get("payment_id") and not r.get("subscription_id") and r.get("customer_id") == customer]
+    for r in others.values():
+        for c in _checkouts(r):
+            p = await _completed_payment(c["order_id"], None)
+            if p and p.get("customer_id") == customer:
+                rivals.append((c["asked_at"], _timestamp(p["created_at"])))
+
+    def gap(x: dict[str, Any], paid_at: float) -> float:
+        return abs(_timestamp(x["created_at"]) - paid_at)
+
+    # Created closest to this checkout's own payment, and never one another checkout fits better.
+    mine = [x for x in fits if not any(_timestamp(x["created_at"]) >= asked - 60 and gap(x, paid) < gap(x, record["paid_at"])
+                                       for asked, paid in rivals)]
+    return min(mine, key=lambda x: gap(x, record["paid_at"]))["id"] if mine else None
 
 
 def _unpaid_since(invoice: dict[str, Any] | None) -> date | None:
@@ -397,7 +415,7 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
         if sub_id and record.pop("cancel_asked", False):
             await _cancel_by_id(sub_id)
         if record.get("disputed"):
-            # A chargeback: the bank takes the money back, so the plan ends and nothing renews.
+            # A chargeback lost: the bank took the money back, so the plan ends and nothing renews.
             record.update(state="disputed", until=_today().isoformat(), pay_url=None)
             if sub_id:
                 await _cancel_by_id(sub_id)
@@ -524,10 +542,15 @@ def signed_by_square(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(want, signature.encode())
 
 
+async def _first_paid_by(payment_id: str) -> str | None:
+    """The namespace a purchase's first payment was claimed by, current or earlier purchase."""
+    async with get_session() as session:
+        return await session.scalar(select(BillingPayment.namespace_id).where(BillingPayment.payment_id == payment_id))
+
+
 async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[str]:
     """The namespaces a payment paid for: its first payment's, or a renewal's, through the customer."""
-    async with get_session() as session:
-        ns = await session.scalar(select(BillingPayment.namespace_id).where(BillingPayment.payment_id == payment_id))
+    ns = await _first_paid_by(payment_id)
     if ns:
         return [ns]
     try:
@@ -548,18 +571,41 @@ async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[str]:
 
 
 async def _chargeback(dispute: dict[str, Any]) -> None:
-    """A dispute (chargeback): alarm, end the plan, cancel the subscription. *dispute* as read from Square."""
-    dispute_id, payment_id = dispute["id"], (dispute.get("disputed_payment") or {}).get("payment_id")
-    if dispute.get("state") in SETTLED_DISPUTES or not payment_id:
+    """
+    A dispute (chargeback), as read from Square. Open: an alarm with the answer-by date, the plan
+    stays on. Lost or accepted: the plan ends and the subscription is cancelled. Won or closed:
+    nothing. Only the purchase the disputed payment belongs to is touched, never a newer one.
+    """
+    dispute_id, state = dispute["id"], dispute.get("state")
+    payment_id = (dispute.get("disputed_payment") or {}).get("payment_id")
+    if not payment_id:
         return
-    for ns in await _paid_by(payment_id, await _load()):
+    first = await _first_paid_by(payment_id)
+    for ns in [first] if first else await _paid_by(payment_id, await _load()):
         async with lock(ns):
             record = await _get(ns)
-            # The alarm key outlives a later purchase, so an old dispute never ends a new plan.
-            if record and f"dispute:{dispute_id}" not in record.get("alarms", []):
-                _alarm(record, f"dispute:{dispute_id}", "%s: chargeback %s on payment %s (%s); plan ended, "
-                       "subscription cancelled. Answer it in Square", ns, dispute_id, payment_id, dispute.get("reason"))
-                await _save(ns, {**record, "disputed": dispute_id})
+            if not record:
+                continue
+            # A first payment is this purchase's only if it is the record's; a renewal is matched
+            # through the record's own subscription, so it is always this purchase's.
+            current = not first or record.get("payment_id") == payment_id
+            if state in LOST_DISPUTES:
+                _alarm(record, f"chargeback:{dispute_id}", "%s: chargeback %s on payment %s %s; %s", ns, dispute_id,
+                       payment_id, state, "plan ended, subscription cancelled" if current
+                       else "it paid for an earlier purchase, so the plan now is left alone")
+                if current:
+                    record["disputed"] = dispute_id
+            elif state not in SETTLED_DISPUTES:
+                _alarm(record, f"dispute:{dispute_id}", "%s: chargeback %s opened on payment %s (%s); answer it in "
+                       "Square by %s. The plan stays on unless it is lost", ns, dispute_id, payment_id,
+                       dispute.get("reason"), dispute.get("due_at"))
+            if record.get("disputed") == dispute_id and state not in LOST_DISPUTES:
+                # Ended by an earlier version while the dispute was still open: give the plan back.
+                del record["disputed"]
+                _alarm(record, f"undisputed:{dispute_id}", "%s: the plan was ended by chargeback %s before it was "
+                       "lost, and is back on; check that subscription %s still renews in Square",
+                       ns, dispute_id, record.get("subscription_id"))
+            await _save(ns, record)
             await _sync_locked(ns)
 
 
@@ -622,7 +668,8 @@ async def _sweep_disputes() -> None:
                 continue
             try:
                 await _chargeback(d)
-                _disputes_done.add(d["id"])
+                if d.get("state") in (*LOST_DISPUTES, *SETTLED_DISPUTES):   # open ones are read again
+                    _disputes_done.add(d["id"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("Billing: dispute %s not checked: %s", d["id"], exc)
         if not page.get("cursor"):

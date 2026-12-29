@@ -67,13 +67,24 @@ How it stays safe:
   other and closes the newer page. If the plan is already on by then, it gives nothing and raises an alarm: refund it
   in Square and cancel any subscription it started.
 - A chargeback (a dispute on a payment for the namespace: its first payment, or a renewal matched by order to its
-  subscription's invoices; any state but `WON` or `INQUIRY_CLOSED`) raises an alarm, ends the paid plan at once (`billing.state: disputed`) and cancels the subscription. The sweep also lists Square's disputes, so a lost
-  webhook is caught within the hour. Winning the dispute later does not give the plan back by itself: set it with
-  `etch-billing set-plan` if you want to.
+  subscription's invoices) goes by the dispute's state in Square:
+  - open (`EVIDENCE_REQUIRED`, `PROCESSING`, `INQUIRY_*`): an alarm with the answer-by date (`due_at`). The plan
+    stays on and the subscription keeps renewing. Answer it in Square.
+  - `LOST` or `ACCEPTED`: an alarm, the paid plan ends at once (`billing.state: disputed`) and the subscription is
+    cancelled. Buying again later gives a new plan as usual.
+  - `WON` or `INQUIRY_CLOSED`: nothing changes.
+
+  A dispute about an earlier purchase (a first payment that is no longer the namespace's) raises its alarms but
+  leaves the plan of a newer purchase alone. A namespace an earlier version ended for a dispute still open comes
+  back from Square at the next sweep, with an alarm: Etch then cancelled its subscription, so check in Square that
+  it still renews. The sweep lists Square's disputes and reads open ones again every hour, so a lost webhook is
+  caught within the hour.
 - A paid checkout whose subscription Etch can't find keeps the plan for 31 days from the payment and is looked for
   at every sweep for as long as it stays unfound, since Square may still be charging the card. After 10 minutes it
   raises an alarm. The customer can still cancel: Etch says `ending`, raises an alarm for you to cancel it in
-  Square, and cancels it itself as soon as it finds it.
+  Square, and cancels it itself as soon as it finds it. Of the customer's subscriptions on the paid plan, it takes
+  the one created closest to that checkout's own payment, never one taken by another namespace and never one that
+  is closer to another paid checkout of the same customer still without its subscription.
 - Alarms are log lines at `CRITICAL` that start with `Billing ALARM:`, one per namespace and cause. Point your log
   alerting at them before opening sales.
 - `SQUARE_ENVIRONMENT=sandbox` is refused when `SQUARE_WEBHOOK_URL` or `ETCH_PUBLIC_URL` is on `etch.locker` or
@@ -119,7 +130,7 @@ on the same database. What happens depends on how far back:
   renewals, cancels and chargebacks are not followed, and nobody can cancel from Etch. Coming forward again, the
   first sweep catches up on everything it can read back from Square, chargebacks included.
 - **To PR 19 or card 1242's version** (billing without these checks): it ignores the fields it doesn't know.
-  A namespace ended by a chargeback gets the paid plan back until the cancelled subscription's last paid day; a
+  A namespace ended by a lost chargeback gets the paid plan back until the cancelled subscription's last paid day; a
   payment of the wrong amount that is still waiting counts and gives the plan; a subscription that isn't found
   stops being looked for after 31 days, and cancelling it answers `502`; there are no alarms; and the sandbox check
   misses the addresses above.

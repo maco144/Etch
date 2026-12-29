@@ -33,9 +33,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   verification work as before. The operator sets plans with `etch-billing`.
 - **Square checkout, switched off.** `etch/billing.py` sells the paid plan through Square's hosted checkout once the
   `SQUARE_*` settings and `ETCH_SALES_OPEN=1` are set; until then nothing changes. See `docs/BILLING.md`.
-  Before sales open it also: checks each payment's amount and currency against the price asked; ends the plan and
-  cancels the subscription on a chargeback (found by the sweep when the webhook is lost); keeps looking for a paid
-  checkout's lost subscription, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
+  Before sales open it also: checks each payment's amount and currency against the price asked; raises an alarm with
+  the answer-by date on an open chargeback, and ends the plan and cancels the subscription only once it is lost or
+  accepted, never a newer purchase's (found by the sweep when the webhook is lost); keeps looking for a paid
+  checkout's lost subscription, taking the one created closest to its payment and never another checkout's, raises a `Billing ALARM:` log line and still lets the customer cancel; judges a
   refund on the newest paid period; refuses the sandbox on every form of the public addresses; and places a
   payment made on an old checkout page after a newer checkout replaced it.
 - **Assent documents expire 30 days after upload.** `python -m etch.assent_expire` deletes older ciphertext and its

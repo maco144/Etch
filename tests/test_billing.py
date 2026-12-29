@@ -543,11 +543,7 @@ async def test_an_old_chargeback_never_ends_a_new_purchase(http, square, caplog,
         dispute["state"] = "LOST"
         await billing.sweep()
         assert (await _account(http, headers))["plan"] == "free"
-    await billing.cancel("ns_acme")
-    await billing.sweep()
-    record = await billing._get("ns_acme")
-    record["state"] = "ended"
-    await billing._save("ns_acme", record)
+    next(iter(square.subs.values()))["status"] = "CANCELED"     # the first purchase is over
     await _buy(http, square, headers)
     dispute["state"] = "LOST"                                    # lost only after the new purchase
     billing._disputes_done.clear()                               # as after a restart
