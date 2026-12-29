@@ -262,7 +262,7 @@ Every document's audit trail is a chain of Etch records linked by `parent_hash`.
   proof returns that text as `event_json`. `client_metadata` holds the signer's user agent, so it is
   left out and no endpoint returns it. Records written before this was added commit only to the PDF
   hash and document id; their proofs return `event_json: null`
-- `signer.email_hash` — *as built, 2026-12-28.* The browser sends `signer.email`; the server
+- `signer.email_hash` — *as built.* The browser sends `signer.email`; the server
   swaps it for HMAC-SHA256(`ETCH_ASSENT_EMAIL_SALT`, lower-cased trimmed email) before anything is
   stored, and refuses (422) an event that brings its own `email_hash`. With no salt set it refuses
   any event with an email (503). `POST /v1/assent/email-hash` returns the same hash, so the passkey
@@ -336,7 +336,9 @@ moving to Cloudflare R2 replaces two helpers and changes no HTTP behavior.
 The clock starts at `POST`; putting the signed copy back does not extend it. The
 token sidecar goes with the document. The chain, its events and receipts are not
 touched, so a signed PDF the parties kept still verifies. After expiry the
-document's `GET` returns 404.
+document's `GET` returns 404. Encrypted server backups may still hold the
+ciphertext for a limited time after that; it stays unreadable without the key
+in the link.
 
 `PUT` authorizes *before* reading the body, so a rejected caller never gets to
 push 15 MB at the server. It also 404s on a document that does not already exist,

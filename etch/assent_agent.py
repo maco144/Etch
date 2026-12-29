@@ -548,9 +548,10 @@ async def signature_status(
 # ---------------------------------------------------------------------------
 
 SIGNER_IDENTITY_NOTE = (
-    "Signer name and email are typed by the signer, not verified by Etch. Since 2026-12-28 the chain keeps only "
-    "email_hash, a salted hash of the email, not the email itself. signer_on_chain true means they are what "
-    "was entered at signing and have not changed since; false means the record predates that commitment.")
+    "Signer name and email are typed by the signer, not verified by Etch. Newer signatures keep only email_hash, "
+    "a salted hash of the email, on the chain; older ones keep the email as typed. signer_on_chain true means "
+    "they are what was entered at signing and have not changed since; false means the record predates that "
+    "commitment.")
 
 
 def check_proof(proof: dict[str, Any], expected_root: str, document_hash: str, document_id: str) -> dict[str, Any]:

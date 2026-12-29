@@ -16,15 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   more than that. `tests/test_claims.py` keeps these words out. The Assent bundle is rebuilt
   and includes the Send page's 30-day expiry text.
 - **Assent keeps only a salted hash of a signer's email on the chain.** The server swaps `signer.email` for
-  `email_hash`, HMAC-SHA256 with `ETCH_ASSENT_EMAIL_SALT` (required for events with an email; keep it out of the
-  repo and never change it). Passkeys now sign an `etch-assent-passkey/2` statement naming the hash; one naming the
+  `email_hash`, HMAC-SHA256 with `ETCH_ASSENT_EMAIL_SALT`. Set it before this version starts (unset, signing with
+  an email is refused), keep a safe copy of it out of the repo, and never change it. `docker-compose.yml` passes it on. Passkeys now sign an `etch-assent-passkey/2` statement naming the hash; one naming the
   plain email is refused. The typed name stays. Events from before keep their email and still verify.
   New `POST /v1/assent/email-hash`; `fetch_signed` uses it to recognise an approver.
 
 ### Added
 
 - **Privacy notice on the signing site** (`/privacy`, `/assent/privacy`, linked from the footer and the identity
-  panel): what the chain keeps forever, that older signatures keep the plain email, and 30 days for documents.
+  panel): what the chain keeps forever, that older signatures keep the plain email, and 30 days for documents
+  (encrypted backups for a limited time after that). No text names a go-live date; the Verify page reads it from the
+  event.
 - **Namespace plans and Assent approval counts.** A namespace key may be sent with a document's first Assent stamp;
   its finalize then counts as one approval in that namespace's month. Each namespace has a plan with a monthly
   allowance (`etch/plans.py`, placeholder numbers). `GET /v1/account` shows it. Anonymous Assent and all

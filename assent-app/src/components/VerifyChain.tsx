@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchProof, type AssentChainResponse, type AssentReceipt } from "../lib/etch";
 import { checkPasskeys, type PasskeyCheck } from "../lib/passkey";
-import { checkSigners, type SignerCheck } from "../lib/signerCheck";
+import { checkSigners, emailOnChainText, type SignerCheck } from "../lib/signerCheck";
 
 interface Props {
   chain: AssentChainResponse;
@@ -78,7 +78,10 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
               </span>
             </div>
             {signerCheck && signerCheck !== "mismatch" && (
-              <p className="text-sm text-text-dim mt-3">{SIGNER_CHECK_TEXT[signerCheck]}</p>
+              <p className="text-sm text-text-dim mt-3">
+                {SIGNER_CHECK_TEXT[signerCheck]}
+                {signerCheck === "on-chain" && ` ${emailOnChainText(signedEvent.signer)}`.trimEnd()}
+              </p>
             )}
             {passkeyCheck && passkeyCheck !== "invalid" && (
               <p className="text-sm text-text-dim mt-2">{PASSKEY_CHECK_TEXT[passkeyCheck]}</p>
@@ -136,7 +139,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
 const SIGNER_CHECK_TEXT: Record<Exclude<SignerCheck, "mismatch"> | "checking" | "failed", string> = {
   checking: "Checking the signer details against the chain…",
   "on-chain":
-    "Your browser checked these signer details against the chain. They haven't changed since signing. The name and email were typed by the signer; since 28 December 2026 the chain keeps the email only as a salted hash.",
+    "Your browser checked these signer details against the chain. They haven't changed since signing. The name and email were typed by the signer.",
   "not-covered":
     "This was signed before signer details were locked to the chain. The document is covered; the name and email are not.",
   failed: "Couldn't check the signer details against the chain. Reload to try again.",

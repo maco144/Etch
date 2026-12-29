@@ -54,3 +54,10 @@ export async function checkSigners(
   if (results.includes("mismatch")) return "mismatch";
   return results.includes("not-covered") ? "not-covered" : "on-chain";
 }
+
+/** What the chain holds of this signer's email. Read from the event itself, so it is right whatever day hashing went live. */
+export function emailOnChainText(signer: AssentReceipt["signer"]): string {
+  if (signer?.email_hash) return "The chain keeps the email only as a salted hash.";
+  if (signer?.email) return "This is an older signature: the chain keeps its email as typed.";
+  return "";
+}

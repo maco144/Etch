@@ -27,7 +27,7 @@ export interface SignerInfo {
   attestation?: string;
   /** Sent by the browser, never stored: Etch swaps it for email_hash. Old records still have it. */
   email?: string;
-  /** HMAC-SHA256 of the email with a salt only Etch holds; what records keep since 2026-12-28. */
+  /** HMAC-SHA256 of the email with a salt only Etch holds; what newer records keep in place of `email`. */
   email_hash?: string;
   name?: string;
 }

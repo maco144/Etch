@@ -297,7 +297,7 @@ async with EtchClient(base_url="http://localhost:8100", api_key="etch_live_sk_â€
 | `ETCH_LOG_LEVEL` | `INFO` | Level for the `etch` loggers (dedup suppressions log here) |
 | `ETCH_ASSENT_DOC_DIR` | `/var/etch/assent-documents` | Ciphertext blob storage for Assent send-to-sign |
 | `SQUARE_*`, `ETCH_SALES_OPEN`, `ETCH_PUBLIC_URL` | unset | Square checkout, off by default: [`docs/BILLING.md`](docs/BILLING.md) |
-| `ETCH_ASSENT_EMAIL_SALT` | *(none)* | Secret salt for the signer email hash on the Assent chain. Unset: events with an email are refused. Never change it: old hashes stop matching |
+| `ETCH_ASSENT_EMAIL_SALT` | *(none)* | Secret salt for the signer email hash on the Assent chain. **Set it before the version with email hashing starts**: while it is unset, signing with an email is refused (503). Keep its own safe copy, apart from the server and its backups, and never change it: without the same salt no stored hash can be matched to an email again. `docker-compose.yml` passes it through to the `etch` service |
 
 Optional extras: `pip install "etch-provenance[postgres]"` (asyncpg), `"etch-provenance[qr]"` (QR sigils), `"etch-provenance[mcp]"`, `"etch-provenance[dev]"`, `"etch-provenance[all]"`.
 

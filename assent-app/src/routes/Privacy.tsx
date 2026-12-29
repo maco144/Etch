@@ -33,10 +33,11 @@ export default function Privacy() {
       </section>
 
       <section className="space-y-2">
-        <h2 className="text-base font-medium text-text">Signatures made before 28 December 2026</h2>
+        <h2 className="text-base font-medium text-text">Older signatures</h2>
         <p>
-          Before that date the chain kept the signer&apos;s email as typed, not a hash. Those entries stay as
-          they are: the chain can&apos;t be changed, so they can&apos;t be removed.
+          Signatures made before Etch began hashing emails keep the signer&apos;s email on the chain as typed,
+          not a hash. Those entries stay as they are: the chain can&apos;t be changed, so they can&apos;t be
+          removed.
         </p>
       </section>
 
@@ -45,7 +46,8 @@ export default function Privacy() {
         <p>
           When you sign on this device, your PDF never leaves it. When a document is sent to you to sign, it is
           encrypted in the sender&apos;s browser and Etch stores only the encrypted copy, which it cannot read.
-          The encrypted copy is kept for 30 days, then deleted.
+          The encrypted copy is kept for 30 days, then deleted. Encrypted backups of Etch&apos;s servers keep a
+          copy for a limited time after that, still unreadable without the key in your link.
         </p>
       </section>
 
