@@ -159,3 +159,6 @@ on the same database. What happens depends on how far back:
 So before going back past this change with customers in Square, close sales (remove `ETCH_SALES_OPEN`), and if
 going back past billing altogether, follow refunds and chargebacks in the Square dashboard by hand until you come
 forward again.
+- **To the version before card 1326**: it guesses again ("closest to the payment") and ends a cancelled plan whose
+  subscription is unfound after 31 days. A stray whose subscription was claimed but not yet cancelled (`stopping`
+  in its record) is never cancelled by it: cancel that one in Square.
