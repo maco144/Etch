@@ -93,7 +93,7 @@ How it stays safe:
   charged. Etch never guesses whose a subscription is (card 1326). It attaches or cancels one only when exactly
   one purchase could own it: no other purchase or checkout of the same Square customer that is still without its
   subscription and was asked for before it (open or cancelled, a stray, a checkout whose payment doesn't show yet
-  or whose order Square can't answer), and it is that purchase's only such subscription. Otherwise nothing changes
+  or whose order Square can't answer), and it is the only subscription that purchase alone could own. Otherwise nothing changes
   at Square, the plans stay on, and one alarm names the subscription and every candidate: attach it by hand. Our
   records are read again after Square's last answer and the claim saved in one transaction.
 - Alarms are saved in the database (`etch_billing_alarms`), one per namespace and cause, and also logged at

@@ -290,8 +290,8 @@ async def _payer(order_id: str) -> tuple[str, str | None] | None:
 
 def _owners(sub: dict[str, Any], records: dict[str, Record], payers: dict[str, Any]) -> list[str]:
     """
-    Every purchase or checkout of ours that could have started *sub*: the same customer's (or one whose customer
-    isn't known), still without a subscription, asked for before it. *payers* is _payer() of each checkout's order;
+    Every purchase or checkout of ours that could have started *sub*: the same customer's (a checkout's customer may
+    not be known yet), still without a subscription, asked for before it. A payment without a customer starts none. *payers* is _payer() of each checkout's order;
     a checkout not in it was opened since, and counts as unknown.
     """
     customer, out = sub.get("customer_id"), []
@@ -302,7 +302,7 @@ def _owners(sub: dict[str, Any], records: dict[str, Record], payers: dict[str, A
 
     for ns, r in sorted(records.items()):
         out += [f"{ns} payment {p['payment_id']}" for p in _purchases(r) if not p.get("subscription_id")
-                and p.get("customer_id") in (None, customer) and could(p["asked_at"])]
+                and p.get("customer_id") == customer and could(p["asked_at"])]
         for c in _checkouts(r):
             payer = payers.get(c["order_id"])
             if could(c["asked_at"]) and (payer is None or (payer[0] not in placed and payer[1] in (None, customer))):
@@ -349,7 +349,7 @@ async def _find_subscription(ns: str, record: Record, purchase: Record) -> tuple
             record = _with_subscription(record, purchase, sub_id)
             rows[ns].record_json = json.dumps(record)
     for x, owners in ({} if sub_id else mine).items():
-        await _alarm(owners[0].split()[0], {}, f"unsure:{x}",
+        await _alarm("*", {}, f"unsure:{x}",   # one per subscription, whichever namespaces it could be
                      "subscription %s could belong to any of: %s. Nothing attached or cancelled, plans left on; find "
                      "whose it is, then run etch-billing attach-subscription, or cancel it in Square if it is a payment's "
                      "that gives no plan", x, "; ".join(owners))
@@ -655,6 +655,8 @@ async def attach(ns: str, sub_id: str) -> Record | None:
             raise ValueError(f"{ns} has no payment to attach a subscription to")
         if record.get("subscription_id"):
             raise ValueError(f"{ns} already follows subscription {record['subscription_id']}")
+        if any(sub_id in {p.get("subscription_id") for p in _purchases(r)} for r in (await _load()).values()):
+            raise ValueError(f"{sub_id} is already followed")
         try:
             await _square("GET", f"/v2/subscriptions/{sub_id}")
         except SquareError as exc:

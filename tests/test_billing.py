@@ -796,6 +796,15 @@ async def test_an_unreadable_order_that_could_own_a_subscription_keeps_it_unatta
     assert len(said) == 1 and f"{x} checkout" in said[0] and "no payment seen" in said[0]
 
 
+async def test_a_payment_without_a_customer_holds_up_no_ones_subscription(http, square):
+    _, hx = await _namespace("other")
+    url = (await http.post("/v1/account/checkout", headers=hx)).json()["url"]
+    await http.post("/v1/billing/square", **event("payment", square.pay(url, customer=None, subscribe=False)))
+    y, hy = await _namespace()
+    await _buy(http, square, hy)
+    assert (await billing._get(y))["subscription_id"] == next(iter(square.subs))
+
+
 async def test_two_syncs_at_once_never_give_one_subscription_to_two_accounts(http, square):
     """Case (d): webhook syncs and a sweep at once, Square's answers slow in a few hundred random orders."""
     from sqlalchemy import delete
