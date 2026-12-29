@@ -173,7 +173,22 @@ class TestVerify:
         out = capsys.readouterr().out
         assert out.startswith("OK:") and "Dana Ruiz" in out
         assert "saved separately" in out and "enrollment code" in out
-        assert "is not checked offline" in out and "(email not checked)" in out
+        assert "is not checked offline" in out and "(email from this file, not checked)" in out
+
+    async def test_hashed_email_comes_from_the_file(self, exported, offline):
+        """Offline, nothing links Etch's salted hash to an email: an email edited in the file still passes, and
+        verify says it was not checked."""
+        _, data, _ = exported
+        edited = copy.deepcopy(data)
+        edited["approver"]["email"] = "someone@else.example"
+        result = receipt_mod.verify_receipt(edited)
+        assert result["ok"] and not result["email_checked"]
+        assert "(email from this file, not checked)" in receipt_mod.report(result)
+
+    async def test_plain_email_edited_in_the_file_fails(self, exported_plain, offline):
+        _, data, _ = exported_plain
+        data["approver"]["email"] = "someone@else.example"
+        assert not receipt_mod.verify_receipt(data)["ok"]
 
     async def test_old_plain_event_passes_offline_with_its_email_checked(self, exported_plain, offline, capsys):
         _, _, path = exported_plain
@@ -189,7 +204,9 @@ class TestVerify:
         (edit_committed_event, "not the event the chain committed to"),
         (drop_event, "out of order"),
         (other_record_id, "names a different record"),
-    ], ids=["changed-pdf", "other-passkey", "edited-event", "edited-email", "edited-committed-event", "dropped-event", "record-id"])
+    ], ids=[
+        "changed-pdf", "other-passkey", "edited-event", "edited-email", "edited-committed-event", "dropped-event",
+        "record-id"])
     async def test_tampering_fails(self, exported_either, offline, tmp_path, capsys, tamper, why):
         _, data, _ = exported_either
         bad = copy.deepcopy(data)
