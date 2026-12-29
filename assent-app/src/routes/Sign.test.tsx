@@ -17,6 +17,15 @@ const api = vi.hoisted(() => ({
   fetchEmailHash: vi.fn(),
 }));
 vi.mock("../lib/etch", async (orig) => ({ ...(await orig<typeof import("../lib/etch")>()), ...api }));
+// A passkey prompt needs a real authenticator; this one answers at once.
+vi.mock("../lib/signatures", async (orig) => ({
+  ...(await orig<typeof import("../lib/signatures")>()),
+  signWithPasskey: vi.fn(async () => ({
+    mode: "webauthn",
+    passkey: { credentialId: "cred-1" },
+    proof: { signature: "sig" },
+  })),
+}));
 vi.mock("../lib/detectFields", async (orig) => ({
   ...(await orig<typeof import("../lib/detectFields")>()),
   detectFields: vi.fn(async () => ({ fields: [] })),
@@ -94,6 +103,52 @@ describe("Sign, self-sign", () => {
     // An unsigned signature box blocks finishing until it is signed.
     expect((screen.getByRole("button", { name: "Review & Finish" }) as HTMLButtonElement).disabled).toBe(true);
     screen.getByText("Sign 1 remaining signature field to continue.");
+  });
+});
+
+describe("Sign, signing while a field is still being written", () => {
+  /** Self-sign, `created` written, one signature box placed whose `field_added` the server hasn't answered yet. */
+  async function placedFieldAwaitingServer() {
+    let answer!: { resolve: (r: AssentReceipt) => void; reject: (e: Error) => void };
+    api.stampEvent.mockImplementation((e) =>
+      e.event_type === "field_added"
+        ? new Promise<AssentReceipt>((resolve, reject) => (answer = { resolve: () => resolve(receipt(e)), reject }))
+        : Promise.resolve(receipt(e)),
+    );
+    renderAt(`/sign?p=${stagePending({ filename: "mine.pdf", bytes: PDF })}`, routes);
+    await screen.findByText("mine.pdf");
+    await waitFor(() => expect(stamped()).toHaveLength(1));
+    fireEvent.click(screen.getByText("page 1"));
+    await waitFor(() => expect(stamped()).toHaveLength(2));
+    fireEvent.click(await screen.findByRole("button", { name: "Passkey" }));
+    // However long the server takes, `signed` waits for the answer about the field before it goes out.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(stamped().map((e) => e.event_type)).toEqual(["created", "field_added"]);
+    return answer;
+  }
+
+  it("writes `signed` after the field it sits on, with the next index", async () => {
+    const answer = await placedFieldAwaitingServer();
+    answer.resolve(receipt({}));
+    await waitFor(() => expect(stamped()).toHaveLength(3));
+    expect(stamped().map((e) => [e.event_type, e.event_index])).toEqual([
+      ["created", 0],
+      ["field_added", 1],
+      ["signed", 2],
+    ]);
+    await screen.findByText("Signed");
+  });
+
+  it("reuses the index of a refused write for the next one", async () => {
+    const answer = await placedFieldAwaitingServer();
+    answer.reject(new Error("409 Conflict"));
+    await waitFor(() => expect(stamped()).toHaveLength(3));
+    expect(stamped().map((e) => [e.event_type, e.event_index])).toEqual([
+      ["created", 0],
+      ["field_added", 1],
+      ["signed", 1],
+    ]);
+    await screen.findByText("Signed");
   });
 });
 
