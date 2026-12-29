@@ -21,7 +21,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev,mcp]"
 
       - name: Lint with ruff
         run: ruff check etch/ tests/
@@ -43,7 +43,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: assent-app/package-lock.json
 
@@ -54,6 +54,22 @@ jobs:
         # `npm run build` already runs `tsc --noEmit && vite build`
         # per assent-app/package.json.
         run: npm run build
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Set up Python for the browser test's own server
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Browser test (sign, send, verify against a throwaway server)
+        env:
+          ETCH_PYTHON: python
+        run: |
+          pip install -e "..[dev]"
+          npx playwright install --with-deps chromium
+          npm run test:e2e
 
       - name: Upload built bundle (main only)
         if: github.ref == 'refs/heads/main'
