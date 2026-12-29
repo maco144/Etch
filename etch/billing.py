@@ -33,12 +33,13 @@ import json
 import logging
 import os
 import time
+import unicodedata
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlencode, urlparse
 
 import httpx
 from sqlalchemy import select
@@ -53,11 +54,14 @@ logger = logging.getLogger(__name__)
 GRACE_DAYS = 14
 LINK_DAYS = 3                # an unpaid checkout page is closed after this, or at once when sales are closed
 REUSE_SECONDS = 3600
+FIND_SECONDS = 600           # a paid checkout still without its subscription after this raises an alarm
 SWEEP_SECONDS = 3600
 API_VERSION = "2026-11-18"
 HOSTS = {"sandbox": "https://connect.squareupsandbox.com", "production": "https://connect.squareup.com"}
 PUBLIC_HOSTS = ("etch.locker", "assent.to")   # sandbox is refused on these
 LIVE = ("active", "ending", "past_due")   # states that include the paid plan
+PAID_INVOICE = ("PAID", "PARTIALLY_REFUNDED", "REFUNDED")   # invoices that paid for a period
+CURRENCY = "USD"
 STATEMENT_NOTE = "Your card statement shows Rising Sun's Square business name, not Etch."
 
 Record = dict[str, Any]
@@ -65,6 +69,7 @@ Record = dict[str, Any]
 _transport: httpx.AsyncBaseTransport | None = None   # replaced in tests
 _warned: list[bool] = []
 _locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_disputes_done: set[str] = set()   # disputes the sweep already handled in this process
 
 
 class SquareError(Exception):
@@ -109,7 +114,15 @@ def settings() -> Settings | None:
 
 
 def _is_public(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    """True if *url* may lead to the public site, including anything we can't be sure about."""
+    try:
+        parts = urlparse(url)
+        host = unicodedata.normalize("NFKC", unquote(parts.hostname or "")).replace("\u3002", ".")
+    except ValueError:
+        return True
+    if parts.scheme not in ("http", "https") or not host or "@" in parts.netloc or "\\" in url:
+        return True
+    host = host.lower().rstrip(".")
     return any(host == h or host.endswith("." + h) for h in PUBLIC_HOSTS)
 
 
@@ -194,6 +207,17 @@ def _note(ns: str) -> str:
     return f"Etch account {ns}"
 
 
+def _price() -> dict[str, Any]:
+    return {"amount": plans.PLANS[plans.PAID_PLAN]["price_cents"], "currency": CURRENCY}
+
+
+def _alarm(record: Record, key: str, message: str, *args: Any) -> None:
+    """Something an operator must look at in Square. Logged once per namespace and *key*."""
+    if key not in record.get("alarms", []):
+        record["alarms"] = [*record.get("alarms", []), key]
+        logger.critical("Billing ALARM: " + message, *args)
+
+
 def _refunded(payment: dict[str, Any]) -> bool:
     paid = (payment.get("amount_money") or {}).get("amount") or 0
     back = (payment.get("refunded_money") or {}).get("amount") or 0
@@ -247,15 +271,29 @@ async def _cancel_subscription(sub: dict[str, Any]) -> None:
         await _square("POST", f"/v2/subscriptions/{sub['id']}/cancel")
 
 
-async def _read_subscription(record: Record) -> Record:
-    """*record* with state, until and pay_url as Square has them now."""
+async def _cancel_by_id(sub_id: str) -> None:
+    await _cancel_subscription((await _square("GET", f"/v2/subscriptions/{sub_id}"))["subscription"])
+
+
+async def _read_subscription(record: Record, first_refunded: bool) -> Record:
+    """
+    *record* with state, until and pay_url as Square has them now. A refund counts only on the
+    newest paid period: the newest paid invoice, or the first payment if no invoice is newer.
+    """
     sub = (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"]
-    invoices = sub.get("invoice_ids") or []
-    invoice = (await _square("GET", f"/v2/invoices/{invoices[0]}"))["invoice"] if invoices else None
+    invoice = paid = None
+    for i in sub.get("invoice_ids") or []:   # newest first
+        found = (await _square("GET", f"/v2/invoices/{i}"))["invoice"]
+        invoice = invoice or found
+        if found.get("status") in PAID_INVOICE:
+            paid = found
+            break
+    if paid and _timestamp(paid["created_at"]) > record["paid_at"] + 86400:   # a renewal since the first payment
+        first_refunded = False
     since = _unpaid_since(invoice)
     until, pay_url = sub.get("charged_through_date"), None
-    if invoice and invoice.get("status") == "REFUNDED":
-        # A refunded renewal takes back the month it paid for.
+    if first_refunded or (paid and paid["status"] == "REFUNDED"):
+        # A refund takes back the period it paid for.
         state, until = "refunded", _today().isoformat()
         await _cancel_subscription(sub)
     elif sub["status"] not in ("ACTIVE", "PENDING"):
@@ -283,26 +321,41 @@ async def _sync_locked(ns: str, payment_id: str | None = None) -> Record | None:
     pending = record.get("pending")
     if pending:
         payment = await _completed_payment(pending["order_id"], payment_id)
+        price = pending.get("price") or _price()
+        if payment and payment.get("amount_money") != price:
+            _alarm(record, f"price:{payment['id']}", "%s: payment %s is %s, not our price %s; not counted. Refund it",
+                   ns, payment["id"], payment.get("amount_money"), price)
+            payment = None
         if payment and await _claim_payment(ns, payment["id"]):
-            record = {"tier": record.get("tier"), "asked_at": pending["asked_at"],
+            record = {"tier": record.get("tier"), "asked_at": pending["asked_at"], "alarms": record.get("alarms", []),
                       "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
                       "paid_at": _timestamp(payment["created_at"])}
     if record.get("payment_id"):
         first = (await _square("GET", f"/v2/payments/{record['payment_id']}"))["payment"]
+        record["customer_id"] = record.get("customer_id") or first.get("customer_id")
         if not record.get("subscription_id"):
             record["subscription_id"] = await _find_subscription(ns, record)
-        if _refunded(first):
+        sub_id = record["subscription_id"]
+        if sub_id and record.pop("cancel_asked", False):
+            await _cancel_by_id(sub_id)
+        if record.get("disputed"):
+            # A chargeback: the bank takes the money back, so the plan ends and nothing renews.
+            record.update(state="disputed", until=_today().isoformat(), pay_url=None)
+            if sub_id:
+                await _cancel_by_id(sub_id)
+        elif sub_id:
+            record = await _read_subscription(record, _refunded(first))
+        elif _refunded(first):
             record.update(state="refunded", until=_today().isoformat(), pay_url=None)
-            if record["subscription_id"]:
-                await _cancel_subscription(
-                    (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"])
-        elif record["subscription_id"]:
-            record = await _read_subscription(record)
         else:
-            # They paid, so they get what they paid for while we look.
-            logger.warning("Billing: no subscription found yet for %s, payment %s", ns, record["payment_id"])
+            # They paid, so they get what they paid for while we keep looking (the sweep never stops:
+            # Square may be charging them).
+            if time.time() - record["paid_at"] > FIND_SECONDS:
+                _alarm(record, "no-subscription", "%s: payment %s has no subscription in Square; find it, or "
+                       "cancel what charges customer %s", ns, record["payment_id"], record.get("customer_id"))
             ends = datetime.fromtimestamp(record["paid_at"], UTC).date() + timedelta(days=31)
-            record.update(state="active" if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
+            live = "ending" if record.get("cancel_asked") else "active"
+            record.update(state=live if _today() <= ends else "ended", until=ends.isoformat(), pay_url=None)
         tier = plans.PAID_PLAN if record["state"] in LIVE else plans.DEFAULT_PLAN
         if tier != record.get("tier"):   # only on a change, so a plan the operator set stays
             await plans.set_plan(ns, tier)
@@ -364,13 +417,14 @@ async def checkout(ns: str) -> str:
         link = (await _square("POST", "/v2/online-checkout/payment-links", {
             "idempotency_key": str(uuid.uuid4()),
             "quick_pay": {"name": f"Etch {plan['name']}, monthly",
-                          "price_money": {"amount": plan["price_cents"], "currency": "USD"}, "location_id": s.location},
+                          "price_money": _price(), "location_id": s.location},
             "checkout_options": {"subscription_plan_id": s.variation, "redirect_url": f"{s.site}/?paid"},
             "payment_note": _note(ns),
         }))["payment_link"]
         # Saved before the customer sees the page: a payment we can't place is the worst outcome.
         await _save(ns, {**record, "pending": {
-            "order_id": link["order_id"], "link_id": link["id"], "url": link["url"], "asked_at": asked}})
+            "order_id": link["order_id"], "link_id": link["id"], "url": link["url"], "asked_at": asked,
+            "price": _price()}})
         return link["url"]
 
 
@@ -381,9 +435,12 @@ async def cancel(ns: str) -> Record | None:
         if not record or record.get("state") not in LIVE:
             return record
         if not record.get("subscription_id"):
-            raise SquareError(f"no subscription known for {ns}")
-        await _cancel_subscription(
-            (await _square("GET", f"/v2/subscriptions/{record['subscription_id']}"))["subscription"])
+            # Cancelled as soon as the sweep finds it; until then an operator must look.
+            _alarm(record, "cancel-unfound", "%s asked to cancel, but its subscription isn't found; cancel it in "
+                   "Square (customer %s)", ns, record.get("customer_id"))
+            await _save(ns, {**record, "cancel_asked": True})
+            return await _sync_locked(ns)
+        await _cancel_by_id(record["subscription_id"])
         return await _sync_locked(ns)
 
 
@@ -396,7 +453,7 @@ async def summary(ns: str) -> dict[str, Any]:
                            "until": record.get("until"), "pay_url": record.get("pay_url")}
     if out["on_sale"]:
         out["price"] = {"plan": plans.PAID_PLAN, "amount_cents": plans.PLANS[plans.PAID_PLAN]["price_cents"],
-                        "currency": "USD", "per": "month"}
+                        "currency": CURRENCY, "per": "month"}
         out["statement_note"] = STATEMENT_NOTE
     return out
 
@@ -413,24 +470,41 @@ def signed_by_square(body: bytes, signature: str) -> bool:
     return hmac.compare_digest(want, signature.encode())
 
 
+async def _paid_by(payment_id: str, records: dict[str, Record]) -> list[str]:
+    """The namespaces a payment paid for: its first payment's, or a renewal's, through the customer."""
+    async with get_session() as session:
+        ns = await session.scalar(select(BillingPayment.namespace_id).where(BillingPayment.payment_id == payment_id))
+    if ns:
+        return [ns]
+    try:
+        paid = (await _square("GET", f"/v2/payments/{payment_id}"))["payment"]
+    except SquareError:
+        return []
+    return [n for n, r in records.items() if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id")]
+
+
+async def _chargeback(dispute_id: str) -> None:
+    """A dispute (chargeback): alarm, end the plan, cancel the subscription. Read back from Square first."""
+    dispute = (await _square("GET", f"/v2/disputes/{dispute_id}"))["dispute"]
+    payment_id = (dispute.get("disputed_payment") or {}).get("payment_id")
+    for ns in await _paid_by(payment_id, await _load()) if payment_id else []:
+        async with lock(ns):
+            record = await _get(ns)
+            if record and not record.get("disputed"):
+                _alarm(record, f"dispute:{dispute_id}", "%s: chargeback %s on payment %s (%s); plan ended, "
+                       "subscription cancelled. Answer it in Square", ns, dispute_id, payment_id, dispute.get("reason"))
+                await _save(ns, {**record, "disputed": dispute_id})
+            await _sync_locked(ns)
+    _disputes_done.add(dispute_id)
+
+
 async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]:
     """(namespace, payment id) pairs an event may be about. Other products' events match nothing."""
     thing = (event.get("data") or {}).get("object") or {}
     records = await _load()
     payment, sub, invoice, refund = (thing.get(k) for k in ("payment", "subscription", "invoice", "refund"))
     if refund and refund.get("payment_id"):
-        async with get_session() as session:
-            ns = await session.scalar(select(BillingPayment.namespace_id).where(
-                BillingPayment.payment_id == refund["payment_id"]))
-        if ns:
-            return [(ns, None)]
-        # A renewal's payment: find its subscription through the payment's customer.
-        try:
-            paid = (await _square("GET", f"/v2/payments/{refund['payment_id']}"))["payment"]
-        except SquareError:
-            return []
-        return [(n, None) for n, r in records.items()
-                if r.get("subscription_id") and r.get("customer_id") == paid.get("customer_id")]
+        return [(n, None) for n in await _paid_by(refund["payment_id"], records)]
     if payment:
         return [(n, payment.get("id")) for n, r in records.items()
                 if r.get("pending") and r["pending"]["order_id"] == payment.get("order_id")]
@@ -443,6 +517,9 @@ async def _namespaces_for(event: dict[str, Any]) -> list[tuple[str, str | None]]
 
 
 async def handle_event(event: dict[str, Any]) -> None:
+    dispute = ((event.get("data") or {}).get("object") or {}).get("dispute") or {}
+    if dispute.get("id"):
+        return await _chargeback(dispute["id"])
     for ns, payment_id in await _namespaces_for(event):
         await sync(ns, payment_id)
 
@@ -450,8 +527,13 @@ async def handle_event(event: dict[str, Any]) -> None:
 async def sweep() -> None:
     """Catch whatever no webhook told us, and close old checkout pages: all unpaid ones once sales are closed."""
     closing = not sales_open()
+    try:
+        await _sweep_disputes()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Billing: disputes not checked: %s", exc)
     for ns, record in (await _load()).items():
-        if not record.get("pending") and record.get("state") not in (*LIVE, "unpaid"):
+        unfound = record.get("payment_id") and not record.get("subscription_id")
+        if not record.get("pending") and record.get("state") not in (*LIVE, "unpaid") and not unfound:
             continue
         try:
             async with lock(ns):
@@ -462,6 +544,20 @@ async def sweep() -> None:
                     await (_sync_locked(ns) if closed.get("pending") else _save(ns, closed))
         except Exception as exc:  # noqa: BLE001
             logger.warning("Billing: %s not checked: %s", ns, exc)
+
+
+async def _sweep_disputes() -> None:
+    """Chargebacks whose webhook was lost."""
+    s = settings()
+    query: dict[str, str] = {"location_id": s.location} if s else {}
+    while True:
+        page = await _square("GET", "/v2/disputes?" + urlencode(query))
+        for d in page.get("disputes") or []:
+            if d["id"] not in _disputes_done:
+                await _chargeback(d["id"])
+        if not page.get("cursor"):
+            return
+        query["cursor"] = page["cursor"]
 
 
 async def run_sweep_loop() -> None:

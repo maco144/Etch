@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
@@ -31,6 +32,7 @@ def square(monkeypatch):
         monkeypatch.setenv(k, v)
     fake = FakeSquare()
     monkeypatch.setattr(billing, "_transport", fake)
+    monkeypatch.setattr(billing, "_disputes_done", set())   # the fake's ids start again in every test
     return fake
 
 
@@ -359,3 +361,108 @@ async def test_closing_sales_keeps_a_page_whose_payment_is_still_going_through(h
     payment["status"] = "COMPLETED"
     await billing.sweep()
     assert (await _account(http, headers))["plan"] == "pro"
+
+
+
+# ── before sales open: lost subscriptions, chargebacks, price checks ──
+
+def _alarms(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.getMessage().startswith("Billing ALARM")]
+
+
+async def _age(ns: str, **seconds_ago: float) -> None:
+    record = await billing._get(ns)
+    record.update({k: v - s for k, s in seconds_ago.items() for v in [record[k]]})
+    await billing._save(ns, record)
+
+
+async def test_a_subscription_never_found_is_looked_for_alarmed_and_can_be_cancelled(http, square, caplog):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    payment = square.pay(url, subscribe=False)
+    await http.post("/v1/billing/square", **event("payment", payment))
+    assert (await _account(http, headers))["plan"] == "pro"     # they paid
+    await billing.sweep()
+    assert not _alarms(caplog)                                  # Square may just be slow
+    await _age(ns, paid_at=3600)
+    await billing.sweep()
+    await billing.sweep()
+    assert len(_alarms(caplog)) == 1                            # within the hour, once
+    res = await http.post("/v1/account/cancel", headers=headers)
+    assert res.status_code == 200 and res.json()["state"] == "ending"
+    await _age(ns, paid_at=40 * 86400)
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    link = next(iter(square.links.values()))
+    sub = square.subscribe(link)                                # found at last, after the 31 days
+    await billing.sweep()
+    assert sub["canceled_date"]                                 # the customer's cancel is carried out
+
+
+async def test_a_chargeback_ends_the_plan_and_the_subscription(http, square, caplog):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    dispute = square.dispute(payment)
+    assert (await http.post("/v1/billing/square", **event("dispute", dispute))).status_code == 200
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("free", "disputed")
+    assert all(s.get("canceled_date") for s in square.subs.values())
+    assert len(_alarms(caplog)) == 1
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    assert len(_alarms(caplog)) == 1
+
+
+async def test_a_chargeback_whose_webhook_is_lost_is_found_by_the_sweep(http, square, caplog):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    square.dispute(payment)
+    await billing.sweep()
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("free", "disputed")
+    assert all(s.get("canceled_date") for s in square.subs.values())
+    assert len(_alarms(caplog)) == 1
+
+
+@pytest.mark.parametrize("money", [{"amount": 1, "currency": "JPY"}, {"amount": 1900, "currency": "JPY"},
+                                   {"amount": 1, "currency": "USD"}])
+async def test_a_payment_not_of_our_price_gives_nothing(http, square, caplog, money):
+    _, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    payment = square.pay(url)
+    payment["amount_money"] = money
+    assert (await http.post("/v1/billing/square", **event("payment", payment))).status_code == 200
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "free"
+    assert await _paid_count() == 0
+    assert len(_alarms(caplog)) == 1
+
+
+async def test_a_refund_is_decided_by_the_newest_paid_period(http, square):
+    _, headers = await _namespace()
+    payment = await _buy(http, square, headers)
+    sub = next(iter(square.subs.values()))
+    payment["refunded_money"] = {"amount": 100, "currency": "USD"}       # partial: nothing changes
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"
+    renewal = square.renew(sub)
+    renewal["created_at"] = (datetime.now(UTC) + timedelta(days=31)).isoformat()
+    square.refund(payment)                                               # the first month, in full
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"              # the renewal since is paid
+    renewal["status"] = "REFUNDED"
+    square.renewal_fails(sub, days_ago=1)                                # newest invoice: not a paid one
+    await billing.sweep()
+    acct = await _account(http, headers)
+    assert (acct["plan"], acct["billing"]["state"]) == ("free", "refunded")
+
+
+@pytest.mark.parametrize("url", ["https://etch.locker.", "https://etch.locker@x.example", "https://ETCH.LOCKER:443/x",
+                                 "https://www.assent.to", "etch.locker", "https://etch。locker",
+                                 "https://x.example\\@etch.locker", "https://[etch.locker"])
+def test_sandbox_is_refused_on_every_public_address(square, monkeypatch, url):
+    assert billing.settings() is not None
+    for setting in ("ETCH_PUBLIC_URL", "SQUARE_WEBHOOK_URL"):
+        with monkeypatch.context() as m:
+            m.setenv(setting, url)
+            assert billing.settings() is None, setting

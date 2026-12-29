@@ -26,6 +26,7 @@ def now():
 class FakeSquare(httpx.AsyncBaseTransport):
     def __init__(self):
         self.links, self.orders, self.payments, self.subs, self.invoices = {}, {}, {}, {}, {}
+        self.disputes = {}
         self.calls, self.down, self.n = [], False, 0
 
     def _id(self, kind):
@@ -55,7 +56,9 @@ class FakeSquare(httpx.AsyncBaseTransport):
         if parts == ["subscriptions", "search"]:
             want = body["query"]["filter"]["customer_ids"]
             return 200, {"subscriptions": [s for s in self.subs.values() if s["customer_id"] in want]}
-        kind = {"orders": (self.orders, "order"), "payments": (self.payments, "payment"),
+        if parts == ["disputes"]:
+            return 200, {"disputes": list(self.disputes.values())}
+        kind = {"disputes": (self.disputes, "dispute"), "orders": (self.orders, "order"), "payments": (self.payments, "payment"),
                 "subscriptions": (self.subs, "subscription"), "invoices": (self.invoices, "invoice")}[parts[0]]
         thing = kind[0].get(parts[1])
         if not thing:
@@ -105,6 +108,13 @@ class FakeSquare(httpx.AsyncBaseTransport):
         payment["refunded_money"] = dict(payment["amount_money"])
         ref = self._id("ref")
         return {"id": ref, "status": "COMPLETED", "payment_id": payment["id"], "amount_money": payment["amount_money"]}
+
+    def dispute(self, payment):
+        """The buyer's bank opens a chargeback on *payment*."""
+        i = self._id("dispute")
+        self.disputes[i] = {"id": i, "state": "EVIDENCE_REQUIRED", "reason": "NOT_AS_DESCRIBED",
+                            "disputed_payment": {"payment_id": payment["id"]}, "amount_money": payment["amount_money"]}
+        return self.disputes[i]
 
     def renew(self, sub, paid=True):
         """The next month's invoice, paid (or not); returns it."""
