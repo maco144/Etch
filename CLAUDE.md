@@ -32,6 +32,7 @@ ruff check etch/ tests/
 - **assent_docs_api.py** — FastAPI router at `/v1/assent/document/*` (E2EE ciphertext store; `assent_expire.py` deletes it 30 days after upload)
 - **assent_agent.py / assent_mcp.py** — Assent sender for agents (text→PDF, local E2EE, sign link) + stdio MCP server `etch-assent-mcp`
 - **approvers.py / enroll.py** — Local registry of trusted approver passkeys; `etch-approvers` CLI (invite → code → confirm). Never expose adding approvers over MCP
+- **receipt.py** — `etch-assent-receipt export|verify`: one file (signed PDF, events, proofs, approver key) checked offline
 - **passkey.py** — Verifies Assent passkey signatures (TypeScript twin: `assent-app/src/lib/passkey.ts`)
 - **dooh_api.py** — FastAPI router at `/v1/dooh/*` (playback receipts); SDK in **dooh/**
 - **glyph.py / glyph_api.py** — Shortcodes + bar sigils; public resolver at `/g/{shortcode}`
