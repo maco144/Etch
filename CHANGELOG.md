@@ -12,7 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Pages and docs say what a proof shows.** Checking a proof shows that Etch's records agree. Etch publishes no root
   elsewhere yet, so a proof can't rule out Etch rewriting its own chain. Wording that promised more is gone. The
   structure is called a hash chain, not a Merkle tree (the `mmr_root` field keeps its name). The Assent pages and spec make no e-signature statute or signature-level
-  claim until counsel has reviewed them. `tests/test_claims.py` keeps these words out. The Assent bundle is rebuilt.
+  claim until counsel has reviewed them. The Assent home, footer, link preview and the C2PA docstring no longer promise
+  more than that. `tests/test_claims.py` keeps these words out. The Assent bundle is rebuilt
+  and includes the Send page's 30-day expiry text.
 
 ### Added
 

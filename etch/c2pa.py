@@ -170,8 +170,9 @@ async def register_manifest(body: C2PAManifestRequest) -> C2PAManifestReceipt:
     Register a C2PA-structured manifest on the Etch tamper-evident chain.
 
     The manifest is hashed deterministically and committed to the hash chain.
-    Returns a receipt with an embedded inclusion proof that can be verified offline
-    by any party — no Etch server or C2PA PKI required.
+    Returns a receipt with an embedded inclusion proof that anyone can recompute
+    offline. That checks that Etch's records agree; it can't rule out Etch rewriting
+    its own chain, since Etch publishes no roots elsewhere yet.
 
     This provides dual-layer provenance: C2PA structure + Etch chain integrity.
     """
