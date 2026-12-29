@@ -92,7 +92,8 @@ export default function Send() {
           Encrypted in your browser with AES-256-GCM. Etch stores the ciphertext;
           the decryption key travels only in the URL fragment, which browsers
           never send to servers. Even we can't read it. The ciphertext is deleted
-          30 days after upload; the signing receipts on the chain stay.
+          30 days after upload, and encrypted backups keep a copy for a limited
+          time after that; the signing receipts on the chain stay.
         </p>
       </div>
 

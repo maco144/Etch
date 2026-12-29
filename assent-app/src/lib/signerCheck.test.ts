@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AssentChainResponse, AssentInclusionProof } from "./etch";
 import { sha256OfString } from "./hash";
-import { checkSigner, checkSigners } from "./signerCheck";
+import { checkSigner, checkSigners, emailOnChainText } from "./signerCheck";
 // Captured from the Python server, so this also pins the two implementations to each other.
 import fixture from "./__fixtures__/signed-chain.json";
 
@@ -55,5 +55,14 @@ describe("checkSigners", () => {
     const two = { ...chain, events: [...chain.events, { ...signed, signer: { method: "drawn" as const } }] };
     expect(await checkSigners(two, async () => proof)).toBe("mismatch");
     expect(await checkSigners({ ...chain, events: [chain.events[0]] }, async () => proof)).toBeNull();
+  });
+});
+
+describe("emailOnChainText", () => {
+  it("follows the event, not a date", () => {
+    expect(emailOnChainText({ name: "A", email_hash: "ab".repeat(32) } as never)).toMatch(/salted hash/);
+    expect(emailOnChainText({ name: "A", email: "a@example.com" } as never)).toMatch(/older signature.*as typed/i);
+    expect(emailOnChainText({ name: "A" } as never)).toBe("");
+    expect(emailOnChainText(null)).toBe("");
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { fetchProof, type AssentChainResponse, type AssentReceipt } from "../lib/etch";
 import { checkPasskeys, type PasskeyCheck } from "../lib/passkey";
-import { checkSigners, type SignerCheck } from "../lib/signerCheck";
+import { checkSigners, emailOnChainText, type SignerCheck } from "../lib/signerCheck";
 
 interface Props {
   chain: AssentChainResponse;
@@ -61,7 +61,7 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
             <div className="text-lg">
               {signedEvent.signer.email ??
                 signedEvent.signer.name ??
-                "Anonymous signer"}
+                (signedEvent.signer.email_hash ? "Signer who gave an email" : "Anonymous signer")}
             </div>
             <div className="text-sm text-text-dim">
               via{" "}
@@ -78,7 +78,10 @@ export default function VerifyChain({ chain, uploadedHash }: Props) {
               </span>
             </div>
             {signerCheck && signerCheck !== "mismatch" && (
-              <p className="text-sm text-text-dim mt-3">{SIGNER_CHECK_TEXT[signerCheck]}</p>
+              <p className="text-sm text-text-dim mt-3">
+                {SIGNER_CHECK_TEXT[signerCheck]}
+                {signerCheck === "on-chain" && ` ${emailOnChainText(signedEvent.signer)}`.trimEnd()}
+              </p>
             )}
             {passkeyCheck && passkeyCheck !== "invalid" && (
               <p className="text-sm text-text-dim mt-2">{PASSKEY_CHECK_TEXT[passkeyCheck]}</p>

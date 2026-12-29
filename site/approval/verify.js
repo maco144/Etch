@@ -65,10 +65,12 @@ async function passkeyOk(passkey, approver, documentId, documentSha256) {
     const [clientData, authenticator] = [bytes(passkey.client_data_json), bytes(passkey.authenticator_data)];
     const client = parse(new TextDecoder().decode(clientData));
     const said = parse(passkey.statement);
-    const expected = {
-      type: "etch-assent-passkey/1", document_id: documentId, document_hash: documentSha256,
-      name: approver.name, email: approver.email,
-    };
+    // Since /2 the statement names Etch's salted hash of the email, which only Etch can recompute;
+    // the registered key is what says who signed. Mirrors _statements in examples/plc_approval/verify.py.
+    const common = { document_id: documentId, document_hash: documentSha256, name: approver.name };
+    const expected = said && said.type === "etch-assent-passkey/2" && typeof said.email_hash === "string"
+      ? { type: "etch-assent-passkey/2", ...common, email_hash: said.email_hash }
+      : { type: "etch-assent-passkey/1", ...common, email: approver.email };
     const challenge = btoa(String.fromCharCode(...(await digest(passkey.statement))))
       .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
     if (Object.keys(said).length !== Object.keys(expected).length || Object.keys(expected).some((k) => said[k] !== expected[k])

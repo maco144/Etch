@@ -16,17 +16,21 @@ describe("checkPasskey", () => {
     expect(await Promise.all(events.map(checkPasskey))).toEqual(events.map(() => "valid"));
   });
 
-  it("builds the same statement the fixture signed", () => {
-    expect(
-      buildStatement({
-        documentId: event.document_id, documentHash: event.document_hash, name: signer.name, email: signer.email,
-      }),
-    ).toBe(signer.passkey!.statement);
+  it("builds the same statement Python signs, naming the email's hash and not the email", () => {
+    const v2 = events.find((e) => e.signer?.email_hash)!;
+    const statement = buildStatement({
+      documentId: v2.document_id, documentHash: v2.document_hash, name: v2.signer!.name,
+      emailHash: v2.signer!.email_hash,
+    });
+    expect(statement).toBe(v2.signer!.passkey!.statement);
+    expect(statement).not.toContain("@");
   });
 
   it("catches a changed name, email, document or key", async () => {
     expect(await checkPasskey(withSigner({ name: "Mallory" }))).toBe("invalid");
     expect(await checkPasskey(withSigner({ email: undefined }))).toBe("invalid");
+    const v2 = events.find((e) => e.signer?.email_hash)!;
+    expect(await checkPasskey({ ...v2, signer: { ...v2.signer!, email_hash: "e2".repeat(32) } })).toBe("invalid");
     expect(await checkPasskey({ ...event, document_id: "doc_other" })).toBe("invalid");
     expect(await checkPasskey({ ...event, document_hash: "cd".repeat(32) })).toBe("invalid");
     const public_key = events[1].signer!.passkey!.public_key;

@@ -11,6 +11,7 @@ import {
   downloadDocument,
   EtchApiError,
   fetchDocumentChain,
+  fetchEmailHash,
   replaceDocument,
   stampEvent,
   type AssentEventPayload,
@@ -548,6 +549,27 @@ export default function Sign() {
 
   // --- 4. Signing --------------------------------------------------------
 
+  // The email's hash is fetched while the signer types, not after they tap "sign": a network wait between
+  // the tap and WebAuthn can use up the tap, and Safari then refuses the passkey prompt.
+  const emailHashRef = useRef<{ email: string; hash: Promise<string> } | null>(null);
+  const emailHashFor = (email: string): Promise<string> => {
+    if (emailHashRef.current?.email !== email) {
+      const hash = fetchEmailHash(email);
+      hash.catch(() => {
+        if (emailHashRef.current?.hash === hash) emailHashRef.current = null; // ask again next time
+      });
+      emailHashRef.current = { email, hash };
+    }
+    return emailHashRef.current.hash;
+  };
+  const typedEmail = stage.step === "placing" ? stage.signer.email : "";
+  useEffect(() => {
+    if (!typedEmail.trim()) return;
+    const timer = setTimeout(() => void emailHashFor(typedEmail).catch(() => {}), 500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typedEmail]);
+
   const signerLabel = () =>
     stage.signer.email || stage.signer.name || "Anonymous signer";
 
@@ -578,12 +600,15 @@ export default function Sign() {
     setSigningFieldId(fieldId);
     setBusyMsg("Waiting for your authenticator…");
     try {
+      // The statement is public forever, so it names the hash Etch will store, never the email.
+      // The server drops a blank email, so a blank one must not put a hash in the statement either.
+      const emailHash = stage.signer.email.trim() ? await emailHashFor(stage.signer.email) : undefined;
       const sig = await signWithPasskey({
         statement: buildStatement({
           documentId,
           documentHash: lastHashRef.current,
           name: stage.signer.name || undefined,
-          email: stage.signer.email || undefined,
+          emailHash,
         }),
         userEmail: stage.signer.email || undefined,
         userName: stage.signer.name || undefined,
@@ -922,7 +947,9 @@ export default function Sign() {
               <div className="text-xs text-text-muted mb-3">
                 {approver
                   ? "This was sent to one approver. Only their registered passkey can approve it."
-                  : "Shown on the verify page. Optional — leave blank to sign anonymously."}
+                  : "Optional — leave blank to sign anonymously."}{" "}
+                The name goes on the public chain for good; the email only as a salted hash.{" "}
+                <Link to={pathFor("privacy")}>Privacy notice</Link>
               </div>
               <label className="block text-xs text-text-dim mb-1">Name</label>
               <input
