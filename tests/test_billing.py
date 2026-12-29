@@ -301,7 +301,8 @@ async def test_our_note_on_another_order_gives_nothing(http: httpx.AsyncClient, 
     ns, headers = await _namespace()
     await http.post("/v1/account/checkout", headers=headers)
     stray = {"id": "pay_x", "status": "COMPLETED", "order_id": "order_elsewhere", "note": "Etch account ns_acme",
-             "customer_id": "CUST", "created_at": "2026-12-28T00:00:00Z", "amount_money": {"amount": 500, "currency": "USD"}}
+             "customer_id": "CUST", "created_at": "2026-12-28T00:00:00Z",
+             "amount_money": {"amount": 500, "currency": "USD"}}
     square.payments["pay_x"] = stray
     assert (await http.post("/v1/billing/square", **event("payment", stray))).status_code == 200
     await billing.sync(ns, "pay_x")            # even when asked about it directly
@@ -329,3 +330,32 @@ async def test_open_sales_keep_a_fresh_checkout_page(http: httpx.AsyncClient, sq
     await billing.sweep()
     assert (await billing._get(ns))["pending"]
     assert len(square.links) == 1
+
+
+async def test_closing_sales_follows_a_payment_made_while_the_page_closes(http: httpx.AsyncClient, square, monkeypatch):
+    _, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    answer = square._answer
+
+    def paid_as_it_closes(method, parts, body):
+        if method == "DELETE":
+            square.pay(url)                    # after the sweep's first look, before the page is gone
+        return answer(method, parts, body)
+
+    monkeypatch.setattr(square, "_answer", paid_as_it_closes)
+    monkeypatch.delenv("ETCH_SALES_OPEN")
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"
+
+
+async def test_closing_sales_keeps_a_page_whose_payment_is_still_going_through(http, square, monkeypatch):
+    ns, headers = await _namespace()
+    url = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    payment = square.pay(url)
+    payment["status"] = "APPROVED"
+    monkeypatch.delenv("ETCH_SALES_OPEN")
+    await billing.sweep()
+    assert (await billing._get(ns))["pending"]                    # still followed
+    payment["status"] = "COMPLETED"
+    await billing.sweep()
+    assert (await _account(http, headers))["plan"] == "pro"

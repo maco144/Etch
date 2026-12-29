@@ -11,8 +11,8 @@ only what it is about, so repeated, late and out-of-order events change nothing.
 Square can't be reached nobody's plan changes. Card data never reaches this server.
 
 Rising Sun's products share one Square account, so we see the others' events. Anything
-not matched to one of our own checkouts (by order id, never by the note) is ignored without error. A payment counts once:
-etch_billing_payments.payment_id is unique.
+not matched to one of our own checkouts (by order id, never by the note) is ignored without
+error. A payment counts once: etch_billing_payments.payment_id is unique.
 
     SQUARE_ENVIRONMENT      "sandbox" or "production" (no default)
     SQUARE_ACCESS_TOKEN, SQUARE_LOCATION_ID
@@ -200,19 +200,21 @@ def _refunded(payment: dict[str, Any]) -> bool:
     return paid > 0 and back >= paid
 
 
-async def _completed_payment(order_id: str, payment_id: str | None) -> dict[str, Any] | None:
+async def _order_payments(order_id: str, payment_id: str | None) -> list[dict[str, Any]]:
     """
-    The finished payment for this checkout, if there is one. The order id alone decides: it comes
-    from our own saved checkout and is unique, while Square may leave the note off a payment.
+    The payments on this checkout's order. The order id alone decides: it comes from our own
+    saved checkout and is unique, while Square may leave the note off a payment.
     """
     ids = [payment_id] if payment_id else []
     order = (await _square("GET", f"/v2/orders/{order_id}")).get("order", {})
     ids += [t.get("payment_id") or t["id"] for t in order.get("tenders") or []]
-    for i in dict.fromkeys(ids):
-        payment = (await _square("GET", f"/v2/payments/{i}"))["payment"]
-        if payment.get("order_id") == order_id and payment.get("status") == "COMPLETED":
-            return payment
-    return None
+    payments = [(await _square("GET", f"/v2/payments/{i}"))["payment"] for i in dict.fromkeys(ids)]
+    return [p for p in payments if p.get("order_id") == order_id]
+
+
+async def _completed_payment(order_id: str, payment_id: str | None) -> dict[str, Any] | None:
+    """The finished payment for this checkout, if there is one."""
+    return next((p for p in await _order_payments(order_id, payment_id) if p.get("status") == "COMPLETED"), None)
 
 
 async def _find_subscription(ns: str, record: Record) -> str | None:
@@ -324,7 +326,8 @@ async def sync(ns: str, payment_id: str | None = None) -> Record | None:
 async def _close_link(ns: str, record: Record) -> Record:
     """
     Close an unpaid checkout page so it can't be paid later. If it was paid just before it
-    closed, *record* comes back with its pending checkout, for the caller to sync.
+    closed, or a payment on it is still going through, *record* comes back with its pending
+    checkout, for the caller to sync (and close again at the next sweep).
     """
     pending = record.get("pending")
     if not pending:
@@ -334,7 +337,7 @@ async def _close_link(ns: str, record: Record) -> Record:
     except SquareError as exc:
         if exc.status != 404:   # 404: already gone, which is what we want
             raise
-    if await _completed_payment(pending["order_id"], None):
+    if any(p.get("status") not in ("FAILED", "CANCELED") for p in await _order_payments(pending["order_id"], None)):
         return record
     return {k: v for k, v in record.items() if k != "pending"}
 
