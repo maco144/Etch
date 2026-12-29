@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 GRACE_DAYS = 14
 LINK_DAYS = 3                # a closed checkout page is watched this long for a payment still going through
-REUSE_SECONDS = 3600         # an unpaid checkout page is reused this long, then closed (at once when sales are closed)
+REUSE_SECONDS = 3600         # an unpaid checkout page is closed this long after it opened (at once when sales are closed)
 LATE_SECONDS = 600           # a closed page owns no subscription made longer than this after it closed
 FIND_SECONDS = 600           # a paid checkout still without its subscription after this raises an alarm
 ASIDE_SECONDS = 86400        # a checkout whose order Square can't show this long is set aside, with an alarm
@@ -339,7 +339,7 @@ def _owners(sub: dict[str, Any], records: dict[str, Record], payers: dict[str, A
             if isinstance(payer, tuple):
                 if payer[0] not in placed and payer[1] in (None, customer):
                     out.append(f"{ns} checkout {c['order_id']} (paid by {payer[0]})")
-            elif made <= c.get("closed_at", made) + LATE_SECONDS:
+            elif payer == UNREAD or made <= c.get("closed_at", made) + LATE_SECONDS:   # unread: may have been paid
                 out.append(f"{ns} checkout {c['order_id']} ({payer or NO_PAYMENT})")
     return out
 
@@ -535,8 +535,10 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
         if since and time.time() - since > ASIDE_SECONDS:
             await _alarm(ns, record, f"aside:{c['order_id']}", "%s: Square hasn't shown checkout order %s for a day; "
                          "set aside, no longer watched or counted as anyone's. Look at it in Square, and if it was "
-                         "paid run etch-billing attach-subscription or refund it", ns, c["order_id"])
-            record = {**record, "set_aside": [*record.get("set_aside", []), c]}
+                         "paid, refund it there and cancel the subscription it started", ns, c["order_id"])
+            unread = {k: v for k, v in record["unread"].items() if k != c["order_id"]}
+            record = {**{k: v for k, v in record.items() if k != "unread"}, **({"unread": unread} if unread else {}),
+                      "set_aside": [*record.get("set_aside", []), c]}
             continue
         if time.time() - c["closed_at"] < LINK_DAYS * 86400:
             old.append(c)
@@ -582,6 +584,7 @@ async def _place_payment(ns: str, record: Record, payment_id: str | None) -> Rec
                 strays = [*strays, {k: record[k] for k in ("payment_id", "customer_id", "asked_at", "paid_at")}]
             return _with_old({"tier": record.get("tier"), "asked_at": checkout["asked_at"], "strays": strays,
                               "old_subscriptions": olds, "alarms": record.get("alarms", []),
+                              **{k: record[k] for k in ("unread", "set_aside") if k in record},
                               "payment_id": payment["id"], "customer_id": payment.get("customer_id"),
                               "paid_at": _timestamp(payment["created_at"])},
                              record.get("old_checkouts", []))
@@ -669,7 +672,7 @@ async def checkout(ns: str) -> str:
         if record.get("state") in LIVE:
             raise AlreadyPaid
         pending = record.get("pending")
-        if pending and time.time() - pending["asked_at"] < REUSE_SECONDS:
+        if pending and time.time() - pending["asked_at"] < REUSE_SECONDS - LATE_SECONDS:   # time left to pay on it
             return pending["url"]
         record = await _close_link(ns, record)
         if record.get("pending"):   # paid in the meantime
@@ -820,13 +823,13 @@ async def _unfound_renewal(dispute: dict[str, Any], lost: list[tuple[str, str, s
     if len(lost) == 1 and ours:
         return [(lost[0][0], "payment_id", lost[0][2])]
     state = dispute.get("state")
-    if (lost or ours) and state not in SETTLED_DISPUTES:
+    if state not in SETTLED_DISPUTES:   # *lost* is never empty: it could be ours
         await _alarm("*", {}, f"renewal-dispute:{dispute['id']}:{'lost' if state in LOST_DISPUTES else 'open'}",
                      "chargeback %s (%s) on payment %s, which renews no subscription Etch follows; Square %s it "
                      "renewed our plan. It could be the renewal of: %s. No plan changed, nothing cancelled; find whose "
                      "it is in Square and answer it there by %s", dispute["id"], state, payment_id,
                      "shows" if ours else "doesn't show",
-                     "; ".join(f"{n} payment {p}" for n, _, p in lost) or "no purchase of ours", dispute.get("due_at"))
+                     "; ".join(f"{n} payment {p}" for n, _, p in lost), dispute.get("due_at"))
     return []
 
 

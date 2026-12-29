@@ -65,7 +65,8 @@ How it stays safe:
   an older period changes nothing. **A partial refund changes nothing:** the plan stays and renews; to end it as
   well, cancel it (or refund in full).
 - A renewal that fails keeps the plan for 14 days, then ends it.
-- An unpaid checkout page is closed after an hour (by the next checkout, or the hourly sweep). A closed page stays
+- An unpaid checkout page is closed after an hour (by the next checkout, or the hourly sweep); it is handed out
+  again only while at least 10 minutes are left. A closed page stays
   watched for 3 days, and longer while a payment on it is going through (say, a page
   left open in the customer's browser when a newer checkout replaced it). Such a payment gives the plan like any
   other and closes the newer page. If the plan is already on by then, it gives nothing and raises an alarm: refund it
@@ -95,7 +96,8 @@ How it stays safe:
   one purchase could own it: no other purchase or checkout of the same Square customer that is still without its
   subscription and was asked for before it (open or cancelled, a stray, a checkout whose payment doesn't show yet
   or whose order Square can't answer), and it is the only subscription that purchase alone could own. A page closed
-  with no payment seen owns only a subscription made before it closed, or up to 10 minutes after. Otherwise nothing
+  with no payment seen owns only a subscription made before it closed, or up to 10 minutes after (one whose order
+  Square can't show owns any, until it is set aside). Otherwise nothing
   changes at Square, the plans stay on, and one alarm names the subscription and every candidate: attach it by hand.
   While the only other candidates are pages with no payment seen, the alarm waits 10 minutes (it mostly settles by
   itself); candidates that paid alarm at once. Our records are read again after Square's last answer and the claim
@@ -103,7 +105,7 @@ How it stays safe:
 - A checkout order Square can't show (an error, a timeout, `"order": null`) holds up nothing else: the namespace
   still syncs, cancels and follows its renewals, and the page still closes. After 10 minutes an alarm names the
   order; after a day it is set aside (kept in the record's `set_aside`, no longer watched or counted as anyone's)
-  with a second alarm: look at it in Square.
+  with a second alarm: look at it in Square, and if it was paid, refund it and cancel the subscription it started.
 - A chargeback on a renewal of a subscription Etch hasn't found always raises an alarm when it could be ours: a
   purchase of that customer misses its subscription, or Square shows the payment renewed our plan. `LOST` or
   `ACCEPTED` ends the plan only if exactly one purchase of that customer misses its subscription and Square shows the

@@ -1218,3 +1218,29 @@ async def test_a_stray_square_cannot_stop_never_holds_up_the_plan(http, square, 
     monkeypatch.setattr(billing, "_cancel_by_id", real)
     await billing.sweep()
     assert stray["canceled_date"]
+
+
+async def test_a_checkout_page_is_handed_out_again_only_with_time_left_to_pay(http, square):
+    ns, headers = await _namespace()
+    first = (await http.post("/v1/account/checkout", headers=headers)).json()["url"]
+    record = await billing._get(ns)
+    record["pending"]["asked_at"] -= billing.REUSE_SECONDS - billing.LATE_SECONDS + 1   # the sweep closes it soon
+    await billing._save(ns, record)
+    assert (await http.post("/v1/account/checkout", headers=headers)).json()["url"] != first
+
+
+async def test_a_closed_page_whose_order_square_cannot_show_still_owns_a_later_subscription(http, square, caplog):
+    x, hx = await _namespace("other")
+    await http.post("/v1/account/checkout", headers=hx)
+    record = await billing._get(x)
+    square.broken[record["pending"]["order_id"]] = "500"
+    record["pending"]["asked_at"] -= billing.REUSE_SECONDS + 1
+    await billing._save(x, record)
+    await billing.sweep()
+    await _close_page_of(x, 3600)                                # it may have been paid as it closed
+    y, hy = await _namespace()
+    await _buy(http, square, hy)
+    sub = next(iter(square.subs.values()))
+    assert not (await billing._get(y)).get("subscription_id")
+    said = [m for m in await _alarms(caplog) if sub["id"] in m]
+    assert len(said) == 1 and f"{x} checkout" in said[0] and "order unreadable" in said[0]
