@@ -81,6 +81,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A database restart no longer fails the next request.** Pooled connections are checked before use (`pool_pre_ping`).
 - **Assent: signing right after placing a field no longer fails.** Placing a field writes to the chain in the
   background; a signature tapped before that write came back used the same event index and was refused (409).
   Chain writes on the Sign page now go one at a time.
