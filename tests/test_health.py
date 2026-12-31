@@ -107,9 +107,10 @@ def test_assent_domain_routes_health_to_api():
     assert re.search(r"handle\s+/health\s*\{\s*reverse_proxy\s+etch:8100", assent_block)
 
 
-def test_engine_checks_pooled_connections_before_use():
+def test_engine_checks_pooled_connections_before_use(tmp_path):
     # Without this the first request after a Postgres restart fails on a dead connection.
-    # In a fresh process: other tests swap the module's engine.
+    # In a fresh process: other tests swap the module's engine. The flag is the same for every driver,
+    # so SQLite checks it without asyncpg, which only the postgres extra installs.
     code = "from etch import db; assert db._engine.pool._pre_ping is True"
-    env = {**os.environ, "ETCH_DATABASE_URL": "postgresql://u@127.0.0.1:1/x"}
+    env = {**os.environ, "ETCH_DATABASE_URL": f"sqlite+aiosqlite:///{tmp_path}/etch.db"}
     subprocess.run([sys.executable, "-c", code], check=True, env=env, cwd=Path(__file__).parent.parent)
