@@ -24,7 +24,8 @@ if _DATABASE_URL.startswith("postgres://"):
 elif _DATABASE_URL.startswith("postgresql://"):
     _DATABASE_URL = _DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
 
-_engine = create_async_engine(_DATABASE_URL, echo=False)
+# pre_ping: a pooled connection is checked before use, so a database restart costs a reconnect, not a failed request.
+_engine = create_async_engine(_DATABASE_URL, echo=False, pool_pre_ping=True)
 _session_maker = async_sessionmaker(_engine, class_=AsyncSession, expire_on_commit=False)
 
 

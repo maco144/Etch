@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import importlib
+import os
 import re
+import subprocess
+import sys
+from pathlib import Path
 
 import httpx
 import pytest
@@ -98,7 +102,14 @@ async def test_database_hang_times_out(http, monkeypatch):
 
 
 def test_assent_domain_routes_health_to_api():
-    from pathlib import Path
     caddy = (Path(__file__).parent.parent / "deploy" / "Caddyfile.assent").read_text()
     assent_block = caddy.split("\nassent.to {", 1)[1]
     assert re.search(r"handle\s+/health\s*\{\s*reverse_proxy\s+etch:8100", assent_block)
+
+
+def test_engine_checks_pooled_connections_before_use():
+    # Without this the first request after a Postgres restart fails on a dead connection.
+    # In a fresh process: other tests swap the module's engine.
+    code = "from etch import db; assert db._engine.pool._pre_ping is True"
+    env = {**os.environ, "ETCH_DATABASE_URL": "postgresql://u@127.0.0.1:1/x"}
+    subprocess.run([sys.executable, "-c", code], check=True, env=env, cwd=Path(__file__).parent.parent)
