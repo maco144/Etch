@@ -1,0 +1,18 @@
+# Nightly encrypted, restore-tested, offsite backup of Etch's database (deploy/etch-backup.sh).
+# Settings in /etc/etch-backup.conf (root, 600): ETCH_BACKUP_KEY=/etc/etch-backup.pub (gpg --export --armor of a key
+# whose private half is not on this server) and ETCH_BACKUP_REMOTE=<rclone remote>:<folder>.
+# Install with etch-backup.timer:
+#   sudo cp deploy/etch-backup.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now etch-backup.timer
+[Unit]
+Description=Etch: nightly database backup
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/linuxuser/etch
+StateDirectory=etch-backup
+StateDirectoryMode=0700
+TimeoutStartSec=3h
+ExecStart=/home/linuxuser/etch/deploy/etch-backup.sh

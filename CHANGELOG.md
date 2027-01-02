@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Nightly database backup.** `deploy/etch-backup.{sh,service,timer}` dumps Postgres, restores the dump into a
+  scratch database and checks the append-only chain tables kept their rows, encrypts it to a public key whose private
+  half is kept off the server, copies it offsite with rclone and checks the copy's size; offsite copies are deleted after 30 days. Only then does it touch a
+  last-good file for an outside watcher; a failed night also alarms with the reason.
+
 - **A namespace key has its own hourly limit.** New documents and uploads sent with one count against the namespace
   (300 of each an hour), not the IP, so one server can send for many people. Without a key nothing changes.
 - **Privacy notice on the signing site** (`/privacy`, `/assent/privacy`, linked from the footer and the identity

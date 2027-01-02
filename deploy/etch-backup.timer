@@ -1,0 +1,11 @@
+# Runs etch-backup.service every night; Persistent catches up after downtime.
+[Unit]
+Description=Etch nightly database backup
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
