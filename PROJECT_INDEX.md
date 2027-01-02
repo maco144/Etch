@@ -91,6 +91,7 @@ etch/
 │   ├── Caddyfile.assent    # Caddy config for assent.etch.locker (serves SPA + proxies /v1/*)
 │   ├── etch-assent-expire.{service,timer}  # systemd: daily 30-day Assent document expiry
 │   ├── etch-billing-alarms.{sh,service,timer}  # systemd: every 5 min, each unsent billing alarm (etch-billing alarms) → .alert.sh once
+│   ├── etch-backup.{sh,service,timer}  # systemd: nightly pg_dump → restore check → gpg → rclone offsite → last-good
 │   └── nginx.conf          # Legacy nginx config (unused in prod — Caddy serves etch.locker)
 ├── site/
 │   ├── index.html          # Landing page: breakable example chain, approvals first (hand-written, no build)
