@@ -28,7 +28,8 @@ test.afterEach(() => expect(blocked).toEqual([]));
 
 test("the pages are served with the Content-Security-Policy", async ({ page }) => {
   const res = await page.goto("/assent");
-  expect(res!.headers()["content-security-policy"]).toContain("script-src 'self'");
+  expect(process.env.ASSENT_CSP).toContain("script-src 'self'");
+  expect(res!.headers()["content-security-policy"]).toBe(process.env.ASSENT_CSP);
 });
 
 const pdfFile = async (name: string) => ({ name, mimeType: "application/pdf", buffer: await onePagePdf(name) });

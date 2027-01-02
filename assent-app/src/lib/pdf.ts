@@ -43,7 +43,9 @@ export type PdfDocProxy = pdfjs.PDFDocumentProxy;
 export async function loadPdfForRender(bytes: Uint8Array): Promise<PdfDocProxy> {
   // PDF.js mutates the buffer when loading. Copy so we can re-hash the original.
   const copy = new Uint8Array(bytes);
-  const task = pdfjs.getDocument({ data: copy });
+  // No eval: the Content-Security-Policy (deploy/Caddyfile.assent) forbids it, so PDF.js interprets
+  // PostScript functions instead of trying to compile them.
+  const task = pdfjs.getDocument({ data: copy, isEvalSupported: false });
   return task.promise;
 }
 

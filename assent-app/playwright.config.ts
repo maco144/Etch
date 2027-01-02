@@ -16,6 +16,7 @@ const python = process.env.ETCH_PYTHON ?? "python";
 const caddy = readFileSync(join(repo, "deploy", "Caddyfile.assent"), "utf8");
 const csp = caddy.match(/\(assent_csp\) \{\s*header Content-Security-Policy "([^"]+)"/)?.[1];
 if (!csp) throw new Error("no Content-Security-Policy in the (assent_csp) snippet of deploy/Caddyfile.assent");
+process.env.ASSENT_CSP = csp; // for the header test in e2e/signing.spec.ts
 
 export default defineConfig({
   testDir: "e2e",

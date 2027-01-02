@@ -24,8 +24,8 @@
 
 # Content-Security-Policy for the Assent pages. A sign link carries the document
 # key in its #fragment, so no script but our own bundle may run, and the page may
-# talk only to this origin. It also disables the ?api= override from
-# assent-app/src/lib/etch.ts (dev only). The PDF.js and scan workers are
+# talk only to this origin. It also blocks a ?api= override (assent-app/src/lib/etch.ts)
+# to another origin. The PDF.js and scan workers are
 # same-origin files. data: and blob: images are the drawn signature, the QR
 # code and scan previews. Only the SPA handles import this: /docs (Swagger UI)
 # loads its scripts from a CDN. The browser test (assent-app/e2e) runs behind
