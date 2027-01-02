@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Assent: the signing pages send a Content-Security-Policy.** `deploy/Caddyfile.assent` allows scripts, workers
+  and requests from the page's own origin only, no plugins and no framing, on the Assent routes of etch.locker and on
+  assent.to. The `?api=` override now works only on the dev server. The browser test runs behind the same header and
+  fails on anything it blocks.
+
 - **Assent: tests for the signing pages.** Vitest covers Sign, Send, Verify, the PDF flattening and host routing;
   `npm run test:e2e` runs self-sign and send-to-sign in Chromium against a throwaway local server.
 
