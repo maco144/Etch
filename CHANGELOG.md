@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Privacy notice on the signing site** (`/privacy`, `/assent/privacy`, linked from the footer and the identity
   panel): what the chain keeps forever, that older signatures keep the plain email, and 30 days for documents
   (encrypted backups for a limited time after that). No text names a go-live date; the Verify page reads it from the
-  event.
+  event. It names Rising Sun as responsible, with a postal address to write to.
 - **Namespace plans and Assent approval counts.** A namespace key may be sent with a document's first Assent stamp;
   its finalize then counts as one approval in that namespace's month. Each namespace has a plan with a monthly
   allowance (`etch/plans.py`: Free 10 a month, Pro 500 a month at 19 USD). `GET /v1/account` shows it. Anonymous Assent and all

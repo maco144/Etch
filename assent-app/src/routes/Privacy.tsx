@@ -63,6 +63,20 @@ export default function Privacy() {
         </ul>
       </section>
 
+      <section className="space-y-2">
+        <h2 className="text-base font-medium text-text">Who is responsible</h2>
+        <p>
+          Rising Sun runs Etch Assent and is responsible for the data described here. To ask about it, write to:
+        </p>
+        <address className="not-italic">
+          Rising Sun
+          <br />
+          95 W Court St
+          <br />
+          Doylestown, PA 18901
+        </address>
+      </section>
+
       <p>
         <Link to={pathFor("home")}>Back to signing</Link>
       </p>

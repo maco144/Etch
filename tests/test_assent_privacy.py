@@ -50,3 +50,12 @@ def test_docker_compose_passes_the_salt_to_etch():
     etch_service = text.split("\n  etch:\n", 1)[1].split("\n  postgres:\n", 1)[0]
     env = etch_service.split("environment:\n", 1)[1].split("\n    volumes:", 1)[0]
     assert re.search(r'^\s+ETCH_ASSENT_EMAIL_SALT: "\$\{ETCH_ASSENT_EMAIL_SALT:-\}"$', env, re.MULTILINE)
+
+
+def test_privacy_names_who_is_responsible_and_a_postal_contact():
+    privacy = (ROOT / "assent-app/src/routes/Privacy.tsx").read_text(encoding="utf-8")
+    assert "Who is responsible" in privacy
+    for part in ("Rising Sun", "95 W Court St", "Doylestown, PA 18901"):
+        assert part in privacy
+    assert "@" not in privacy.split("Who is responsible", 1)[1], "the contact is postal only"
+    assert "95 W Court St" in _bundle(), "site/assent is stale: rebuild it"
