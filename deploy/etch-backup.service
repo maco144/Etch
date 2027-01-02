@@ -14,5 +14,5 @@ Type=oneshot
 WorkingDirectory=/home/linuxuser/etch
 StateDirectory=etch-backup
 StateDirectoryMode=0700
-TimeoutStartSec=1h
+TimeoutStartSec=3h
 ExecStart=/home/linuxuser/etch/deploy/etch-backup.sh

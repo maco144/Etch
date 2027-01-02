@@ -6,6 +6,7 @@ import glob
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -48,10 +49,13 @@ def run(tmp_path, pg):
         f'#!/bin/bash\nif [ "$5" = pg_dump ] && [ -e {tmp_path}/bad-dump ]; then "${{@:5}}" | head -c 600; exit; fi\n'
         f'[ "$5" = pg_dump ] && [ -e {tmp_path}/lost-rows ] && set -- "$@" --exclude-table-data=etch_records\n'
         f'exec "${{@:5}}"\n')
-    # rclone copyto SRC remote:NAME / rclone lsf --format s remote:NAME, with "remote:" a folder here.
+    # rclone copyto SRC remote:NAME / lsf --format s remote:NAME / delete remote: --include GLOB --min-age Nd, with
+    # "remote:" a folder here. remote:/NAME would be the remote's root, not its default folder.
     (bin_ / "rclone").write_text(
         f'#!/bin/bash\n[ -e {tmp_path}/offsite-down ] && {{ echo "couldn\'t connect" >&2; exit 1; }}\n'
-        f'case $1 in copyto) cp "$2" {remote}/"${{3#remote:}}";; lsf) stat -c %s {remote}/"${{4#remote:}}";; esac\n')
+        f'for a; do [[ $a == remote:/* ]] && {{ echo "not the root: $a" >&2; exit 1; }}; done\n'
+        f'case $1 in copyto) cp "$2" {remote}/"${{3#remote:}}";; lsf) stat -c %s {remote}/"${{4#remote:}}";;\n'
+        f'  delete) [ "$2" = remote: ] && find {remote} -name "$4" -mtime +"${{6%d}}" -delete;; *) exit 2;; esac\n')
     for f in ("docker", "rclone"):
         (bin_ / f).chmod(0o755)
     gpg = {**os.environ, "GNUPGHOME": str(keys)}
@@ -80,7 +84,12 @@ def run(tmp_path, pg):
 
 
 def test_a_good_night_is_offsite_encrypted_and_restores(run, pg):
+    old, recent, other = run.remote / "etch-2026-11-01-0330.dump.gpg", run.remote / "etch-x.dump.gpg", run.remote / "x"
+    for f, days in ((old, 31), (recent, 29), (other, 31)):
+        f.touch() or os.utime(f, (time.time() - days * 86400,) * 2)
     assert run() == (0, "")
+    assert not old.exists() and recent.exists() and other.exists()   # kept offsite 30 days, nothing else touched
+    recent.unlink(), other.unlink()
     [copy] = run.remote.iterdir()
     assert copy.name.startswith("etch-") and copy.name.endswith(".dump.gpg")
     assert b"etch_proofs" not in copy.read_bytes()                      # encrypted, not a dump
@@ -111,7 +120,7 @@ def test_an_offsite_copy_that_fails_keeps_last_good_where_it_was(run):
     good = (run.state / "last-good").read_text()
     (run.tmp / "offsite-down").touch()
     code, sent = run()
-    assert code == 1 and "offsite copy to remote: failed: couldn't connect" in sent and f"Last good: {good.strip()}" in sent
+    assert code == 1 and "offsite copy to remote: failed or is not" in sent and "couldn't connect" in sent and f"Last good: {good.strip()}" in sent
     assert (run.state / "last-good").read_text() == good
 
 
