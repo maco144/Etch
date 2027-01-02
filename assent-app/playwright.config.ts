@@ -1,5 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
-import { mkdirSync, mkdtempSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { fileURLToPath } from "url";
@@ -12,6 +12,10 @@ const scratch = mkdtempSync(join(tmpdir(), "assent-e2e-"));
 mkdirSync(join(scratch, "documents"));
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const python = process.env.ETCH_PYTHON ?? "python";
+// The pages run behind the same Content-Security-Policy Caddy sends in production.
+const caddy = readFileSync(join(repo, "deploy", "Caddyfile.assent"), "utf8");
+const csp = caddy.match(/\(assent_csp\) \{\s*header Content-Security-Policy "([^"]+)"/)?.[1];
+if (!csp) throw new Error("no Content-Security-Policy in the (assent_csp) snippet of deploy/Caddyfile.assent");
 
 export default defineConfig({
   testDir: "e2e",
@@ -48,7 +52,7 @@ export default defineConfig({
       url: `http://localhost:${WEB_PORT}/`,
       reuseExistingServer: false,
       timeout: 180_000,
-      env: { ETCH_API_PROXY: `http://localhost:${API_PORT}` },
+      env: { ETCH_API_PROXY: `http://localhost:${API_PORT}`, ASSENT_CSP: csp },
     },
   ],
 });

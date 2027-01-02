@@ -36,6 +36,10 @@ export default defineConfig({
       },
     },
   },
+  preview: {
+    // The browser test sets this to the production header from deploy/Caddyfile.assent.
+    headers: process.env.ASSENT_CSP ? { "Content-Security-Policy": process.env.ASSENT_CSP } : {},
+  },
   worker: {
     format: "es",
   },

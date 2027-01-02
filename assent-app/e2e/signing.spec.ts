@@ -13,6 +13,24 @@ async function onePagePdf(title: string): Promise<Buffer> {
   return Buffer.from(await doc.save());
 }
 
+// Every page runs behind the production Content-Security-Policy (playwright.config.ts);
+// anything it blocks fails the test, in the page or in its workers.
+let blocked: string[] = [];
+test.beforeEach(({ page }) => {
+  blocked = [];
+  const watch = (m: { type(): string; text(): string }) => {
+    if (m.type() === "error" && /Content Security Policy/i.test(m.text())) blocked.push(m.text());
+  };
+  page.on("console", watch);
+  page.on("worker", (w) => w.on("console", watch));
+});
+test.afterEach(() => expect(blocked).toEqual([]));
+
+test("the pages are served with the Content-Security-Policy", async ({ page }) => {
+  const res = await page.goto("/assent");
+  expect(res!.headers()["content-security-policy"]).toContain("script-src 'self'");
+});
+
 const pdfFile = async (name: string) => ({ name, mimeType: "application/pdf", buffer: await onePagePdf(name) });
 
 /** Place one signature field, draw a stroke, and finish. Returns the signed PDF bytes. */
