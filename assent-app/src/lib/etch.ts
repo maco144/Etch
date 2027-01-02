@@ -110,7 +110,8 @@ export interface AssentInclusionProof {
 }
 
 // API base URL — same origin by default (Caddy proxies /v1/* to the Etch API),
-// overridable via ?api= query string for local testing against a remote server.
+// overridable via ?api= query string for local testing against a remote server. In production the
+// Content-Security-Policy (connect-src 'self', deploy/Caddyfile.assent) blocks any other origin.
 const DEFAULT_API_BASE = "";
 
 function apiBase(): string {

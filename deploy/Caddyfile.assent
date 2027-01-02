@@ -22,6 +22,18 @@
     }
 }
 
+# Content-Security-Policy for the Assent pages. A sign link carries the document
+# key in its #fragment, so no script but our own bundle may run, and the page may
+# talk only to this origin. It also blocks a ?api= override (assent-app/src/lib/etch.ts)
+# to another origin. The PDF.js and scan workers are
+# same-origin files. data: and blob: images are the drawn signature, the QR
+# code and scan previews. Only the SPA handles import this: /docs (Swagger UI)
+# loads its scripts from a CDN. The browser test (assent-app/e2e) runs behind
+# this exact header, read from this file.
+(assent_csp) {
+    header Content-Security-Policy "default-src 'self'; script-src 'self'; connect-src 'self'; worker-src 'self'; img-src 'self' data: blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+}
+
 etch.locker {
     encode zstd gzip
 
@@ -48,6 +60,7 @@ etch.locker {
 
     # --- Etch Assent SPA served from /assent/* and /verify/* ---
     handle /assent/* {
+        import assent_csp
         root * /opt/etch/site
         try_files {path} /assent/index.html
         file_server
@@ -60,12 +73,14 @@ etch.locker {
 
     # etch-approvers invites are {base}/enroll/<id>; the SPA's /enroll route lives at the root.
     handle /enroll/* {
+        import assent_csp
         root * /opt/etch/site
         try_files {path} /assent/index.html
         file_server
     }
 
     handle /verify/* {
+        import assent_csp
         root * /opt/etch/site
         try_files {path} /assent/index.html
         file_server
@@ -101,6 +116,7 @@ assent.to {
 
     # SPA routes (verify + sign + home) all resolve to the same entrypoint.
     handle {
+        import assent_csp
         root * /opt/etch/site/assent
         try_files {path} /index.html
         file_server
